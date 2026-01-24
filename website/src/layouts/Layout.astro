@@ -1,0 +1,270 @@
+---
+interface Props {
+  title?: string;
+  description?: string;
+}
+
+const {
+  title = "MOOER DRUMMER X2 USB to MIDI Converter | WebHID MIDI Clock Sync",
+  description = "Convert MOOER DRUMMER X2 drum pedal USB HID output to MIDI clock, start, stop, and song position messages. Sync external synthesizers and drum machines with your MOOER pedal using WebHID and Web MIDI APIs. Free online tool - no installation required.",
+} = Astro.props;
+
+const siteUrl = "https://drummer-x2.elevatech.xyz";
+const ogImage = `${siteUrl}/og-image.png`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- Primary Meta Tags -->
+    <title>{title}</title>
+    <meta name="title" content={title} />
+    <meta name="description" content={description} />
+
+    <!-- SEO Keywords - Comprehensive for discovery -->
+    <meta
+      name="keywords"
+      content="MOOER DRUMMER X2, USB to MIDI, MIDI clock sync, WebHID API, Web MIDI API, drum pedal, MIDI converter, BPM sync, drum machine sync, STM32 HID protocol, USB vendor 0x0483, product ID 0x5703, reverse engineering, MIDI start stop, song position pointer, 24 PPQ, MIDI clock generator, USB HID to MIDI, drum pedal sync, external gear sync, MOOER pedal MIDI, tempo sync, beat sync, pattern sync, Chrome WebHID, browser MIDI, online MIDI tool, free MIDI converter"
+    />
+
+    <!-- Robots -->
+    <meta
+      name="robots"
+      content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+    />
+    <link rel="canonical" href={siteUrl} />
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={siteUrl} />
+    <meta property="og:title" content="MOOER DRUMMER X2 to MIDI Converter" />
+    <meta
+      property="og:description"
+      content="Reverse-engineered USB HID to MIDI clock sync for MOOER DRUMMER X2 drum pedal. Sync your external gear with WebHID + Web MIDI."
+    />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:site_name" content="DRUMMER X2 MIDI" />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content={siteUrl} />
+    <meta
+      name="twitter:title"
+      content="MOOER DRUMMER X2 USB to MIDI Converter"
+    />
+    <meta
+      name="twitter:description"
+      content="Convert drum pedal USB HID to MIDI clock sync. Free browser-based tool using WebHID."
+    />
+    <meta name="twitter:image" content={ogImage} />
+
+    <!-- PWA Meta Tags -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#00ffff" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="X2 MIDI" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="application-name" content="X2 MIDI" />
+    <meta name="msapplication-TileColor" content="#0a0015" />
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <!-- Preconnect for performance -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+
+    <!-- JSON-LD Structured Data for SEO -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "MOOER DRUMMER X2 to MIDI Converter",
+        "alternateName": [
+          "X2 MIDI",
+          "DRUMMER X2 MIDI Sync",
+          "MOOER USB MIDI Bridge"
+        ],
+        "applicationCategory": "MultimediaApplication",
+        "applicationSubCategory": "MIDI Tools",
+        "operatingSystem": "Chrome, Edge, Opera (requires WebHID and Web MIDI API support)",
+        "description": "Web-based tool to convert MOOER DRUMMER X2 USB HID output to MIDI clock, start, stop, and song position messages for syncing external synthesizers, drum machines, and DAWs. Uses reverse-engineered USB HID protocol.",
+        "url": "https://drummer-x2.elevatech.xyz",
+        "softwareVersion": "1.0.0",
+        "releaseNotes": "Initial release with full MIDI clock sync, BPM tracking, and pattern detection",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "featureList": [
+          "MIDI Clock generation at 24 PPQ (pulses per quarter note)",
+          "MIDI Start/Stop message sync",
+          "Song Position Pointer (SPP) for seamless loop sync",
+          "Real-time BPM change tracking (40-260 BPM)",
+          "Pattern and genre detection (11 genres, 121 patterns)",
+          "Time signature detection (4/4, 3/4, 6/8, 7/8, 2/4)",
+          "Bar length tracking (1, 2, 4, 8 bars)",
+          "WebHID device communication",
+          "Web MIDI API output to any connected MIDI device",
+          "Drift-free clock using Bresenham algorithm",
+          "PWA installable for desktop/mobile",
+          "Offline support via service worker"
+        ],
+        "screenshot": "https://drummer-x2.elevatech.xyz/og-image.png",
+        "softwareHelp": {
+          "@type": "CreativeWork",
+          "name": "DRUMMER X2 Protocol Documentation",
+          "url": "https://github.com/utajum/mooer-drummer-x2/blob/main/DRUMMER_X2_PROTOCOL.md"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "utajum",
+          "url": "https://github.com/utajum"
+        },
+        "maintainer": {
+          "@type": "Person",
+          "name": "utajum",
+          "url": "https://github.com/utajum"
+        },
+        "isAccessibleForFree": true,
+        "browserRequirements": "Requires WebHID API (Chrome 89+, Edge 89+, Opera 75+) and Web MIDI API"
+      }
+    </script>
+
+    <!-- Additional Schema for the hardware device -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "HowTo",
+        "name": "How to Sync MOOER DRUMMER X2 with External MIDI Gear",
+        "description": "Step-by-step guide to convert MOOER DRUMMER X2 USB output to MIDI clock for syncing synthesizers and drum machines",
+        "step": [
+          {
+            "@type": "HowToStep",
+            "name": "Connect DRUMMER X2 via USB",
+            "text": "Plug your MOOER DRUMMER X2 into your computer via USB cable"
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Open the Web App",
+            "text": "Navigate to drummer-x2.elevatech.xyz in Chrome, Edge, or Opera"
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Connect USB Device",
+            "text": "Click Connect and select MOOER DRUMMER X2 from the device picker"
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Select MIDI Output",
+            "text": "Choose your MIDI output device from the dropdown menu"
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Start Playing",
+            "text": "Press play on your DRUMMER X2 - MIDI clock will automatically sync to your external gear"
+          }
+        ],
+        "tool": [
+          {
+            "@type": "HowToTool",
+            "name": "MOOER DRUMMER X2 drum pedal"
+          },
+          {
+            "@type": "HowToTool",
+            "name": "USB cable"
+          },
+          {
+            "@type": "HowToTool",
+            "name": "Chrome, Edge, or Opera browser"
+          },
+          {
+            "@type": "HowToTool",
+            "name": "MIDI interface or USB MIDI device"
+          }
+        ]
+      }
+    </script>
+
+    <!-- FAQ Schema for common questions -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What is the MOOER DRUMMER X2 USB to MIDI Converter?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "It's a free web-based tool that reads USB HID data from the MOOER DRUMMER X2 drum pedal and converts it to MIDI clock, start, stop, and song position pointer messages. This allows you to sync external synthesizers, drum machines, and DAWs with your DRUMMER X2."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which browsers support this tool?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Chrome (89+), Edge (89+), and Opera (75+) support the required WebHID and Web MIDI APIs. Firefox and Safari do not currently support WebHID."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What MIDI messages are generated?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The tool generates MIDI Clock (24 PPQ), MIDI Start (0xFA), MIDI Stop (0xFC), MIDI Continue (0xFB), and Song Position Pointer (0xF2) messages. These are system real-time messages that work with any MIDI-compatible device."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What is the USB Vendor ID and Product ID for DRUMMER X2?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The MOOER DRUMMER X2 uses USB Vendor ID 0x0483 (STMicroelectronics) and Product ID 0x5703. It communicates via a custom HID protocol, not standard USB MIDI."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Is the protocol officially documented?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No, this is a reverse-engineered protocol. The full documentation is available in the DRUMMER_X2_PROTOCOL.md file in the project repository."
+            }
+          }
+        ]
+      }
+    </script>
+
+    <!-- Global Styles -->
+    <style is:global>
+      @import "../styles/global.css";
+    </style>
+  </head>
+  <body>
+    <slot />
+
+    <!-- Service Worker Registration -->
+    <script>
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker
+            .register("/sw.js")
+            .then((reg) => console.log("SW registered:", reg.scope))
+            .catch((err) => console.log("SW registration failed:", err));
+        });
+      }
+    </script>
+  </body>
+</html>

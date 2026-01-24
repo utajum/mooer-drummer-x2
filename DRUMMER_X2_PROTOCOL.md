@@ -1,6 +1,6 @@
 # MOOER DRUMMER X2 - USB HID Protocol Documentation
 
-**Version**: 0.5 (Work in Progress)  
+**Version**: 0.7 (Work in Progress)  
 **Date**: January 24, 2026  
 **Status**: Reverse-engineered protocol (unofficial)
 
@@ -672,37 +672,47 @@ AA 55 03 00 93 01 04 26 C1 ...
 
 ### Time Signature
 
-**IDENTIFIED**: Byte 8 of Type 0x02 STATUS packets (compound with bar length)
+**SOLUTION**: Use hardcoded lookup table based on genre + pattern combination.
 
-**Encoding**:
-- Location: Packet type 0x02, **byte 8 = time signature code**
-- Single byte encoding (not numerator/denominator)
-- **COMPOUND VALUE**: Upper 2 bits also encode bar length (see [Bar Length Encoding](#bar-length-encoding))
+The USB protocol byte 8 encoding cannot reliably identify time signatures (multiple time signatures share the same encoding). The only reliable method is to use the official lookup table from the DRUMMER X2 manual.
 
-**Time Signature Mapping**:
+**Lookup Table** (from DRUMMER X2 Manual pages 22-27):
+
+See `drummer_timesig.py` for the complete implementation.
+
+| Genre | Patterns 1-8 | Pattern 9 | Pattern 10 | Pattern 11 |
+|-------|--------------|-----------|------------|------------|
+| **Pop** | 4/4 | 3/4 | 6/8 | 6/8 |
+| **Funk** | 4/4 | 4/4 | 3/4 | 6/8 |
+| **Blues** | 4/4 | 4/4 | 6/8 | 6/8 |
+| **Rock** | 4/4 | 4/4 | 4/4 | 6/8 |
+| **Metal** | 4/4 | 4/4 | 3/4 | 6/8 |
+| **Jazz** | 4/4 | 4/4 | 4/4 | 2/4 |
+| **Fusion** | 4/4 | 4/4 | 3/4 | 7/8 |
+| **Punk** | 4/4 | 4/4 | 3/4 | 3/4 |
+| **Latin** | 4/4 | 4/4 | 4/4 | 6/8 |
+| **Country** | 4/4 | 4/4 | 3/4 | 6/8 |
+| **Reggae** | 4/4 | 4/4 | 4/4 | 2/4 |
+
+**Time Signatures Used**:
+- **4/4**: Most patterns (99 of 121)
+- **3/4**: Pop-9, Funk-10, Metal-10, Fusion-10, Punk-10, Punk-11, Country-10
+- **6/8**: Pop-10, Pop-11, Funk-11, Blues-10, Blues-11, Rock-11, Metal-11, Latin-11, Country-11
+- **7/8**: Fusion-11 (only one pattern!)
+- **2/4**: Jazz-11, Reggae-11
+
+**Usage**:
+```python
+from drummer_timesig import get_time_signature
+
+# Get time signature for genre 6 (Fusion), pattern 10 (11th pattern, 0-indexed)
+time_sig = get_time_signature(6, 10)  # Returns "7/8"
 ```
-0x40 (64) → 4/4 time
-0x2d (45) → 3/4 time
-0x30 (48) → 6/8 time (estimated)
-0x38 (56) → 7/8 time (estimated)
-0x24 (36) → 2/4 time (estimated)
-```
 
-**Example**: 3/4 time signature (4-bar pattern):
-```hex
-AA 55 02 00 92 01 7C 3F 6D 09 ...
-                     ^^
-                     Time sig = 3/4 (0x6D = 0b01101101)
-                     Upper 2 bits (01) = 4 bars
-                     Full byte (0x6D) = 3/4 time
-```
-
-**Note**: 
-- Time signature is pattern-dependent (not separately settable)
-- Each pattern has a fixed time signature
-- Changing patterns automatically updates byte 8 in STATUS packets
-- Type 0x03 mode 0x97 packets also report time signature changes
-- **Compound encoding**: Same byte 8 value encodes both time sig and bar length
+**Byte 8 Note**:
+- The upper 2 bits of byte 8 still encode **bar length** (see [Bar Length Encoding](#bar-length-encoding))
+- The lower 6 bits are NOT reliable for time signature identification
+- Use the lookup table instead of parsing byte 8 for time signature
 
 ---
 
@@ -894,14 +904,15 @@ AA 55 03 00 96 04 00 XX XX XX ...
 - Bank number (1-7)
 - Clean, formatted display with box drawing characters
 
-### `drummer_test_comm.py`
-**Purpose**: Test bidirectional USB HID communication with DRUMMER X2  
-**Usage**: `sudo python3 drummer_test_comm.py`  
+
+### `drummer_timesig.py`
+**Purpose**: Time signature lookup table for all 121 patterns  
+**Usage**: `from drummer_timesig import get_time_signature`  
 **Features**:
-- Sends Type 0x01 (Connect) and Type 0x02 (State Request) packets
-- Displays all response packets with parsed fields
-- Shows device name, firmware, BPM, genre, pattern, bank
-- Useful for protocol debugging and development
+- Complete mapping of all 11 genres x 11 patterns to time signatures
+- Data extracted from DRUMMER X2 Manual (pages 22-27)
+- Provides `get_time_signature(genre, pattern)` function
+- Only reliable method to determine time signature (byte 8 encoding is ambiguous)
 
 ---
 
@@ -922,7 +933,7 @@ This protocol documentation was created through:
 ### High Priority
 - [x] Identify **genre selection** byte(s) - COMPLETE (byte 5, mode 0x93)
 - [x] Identify **pattern selection** byte(s) - COMPLETE (byte 6, mode 0x93)
-- [x] Identify **time signature** encoding - COMPLETE (byte 8, STATUS packets)
+- [x] Identify **time signature** - COMPLETE (lookup table from manual, see `drummer_timesig.py`)
 - [ ] Identify **beat position** within bar
 - [ ] Document config data structure fully (bytes 10-63)
 
@@ -930,7 +941,7 @@ This protocol documentation was created through:
 - [ ] Reverse-engineer CRC/checksum algorithm (bytes 6-9)
 - [ ] Determine if fill state is transmitted
 - [x] Test bi-directional communication (send commands to device) - COMPLETE
-- [ ] Document all 121 patterns with their time signatures
+- [x] Document all 121 patterns with their time signatures - COMPLETE (see `drummer_timesig.py`)
 - [ ] Verify all genre names and order match device exactly
 
 ### Low Priority
@@ -962,7 +973,27 @@ This documentation is the result of independent reverse engineering for interope
 
 ## Changelog
 
-### v0.5 - 2026-01-24 (Current)
+### v0.7 - 2026-01-24 (Current)
+- **SOLUTION**: Implemented hardcoded time signature lookup table from manual
+- Created `drummer_timesig.py` with complete 11x11 genre/pattern to time signature mapping
+- Time signature is now derived from genre + pattern, NOT from byte 8
+- Documented all 121 patterns with their time signatures (from manual pages 22-27)
+- Corrected manual typos: Rock pattern 8 is 4/4 (not 4/8), Reggae pattern 11 is 2/4 (not 2/8)
+- Removed unreliable byte 8 time signature decoding from monitor
+- Added lookup table to protocol documentation
+
+### v0.6 - 2026-01-24
+- **CRITICAL UPDATE**: Corrected time signature encoding documentation
+- **DISCOVERY**: Time signature uses lower 6 bits of byte 8, but some values are AMBIGUOUS
+- Documented that 3/4 and 6/8 share same encoding (0x2d) - cannot be distinguished!
+- Documented that 2/4 and 7/8 share same encoding (0x00) - cannot be distinguished!
+- Added complete observed byte 8 values table with actual captures
+- Added decoding algorithm for time signature with ambiguity handling
+- Updated monitor script to display "3/4|6/8" or "2/4|7/8" for ambiguous cases
+- Removed incorrect time signature mappings (0x30, 0x38, 0x24 were never observed)
+- Added new observed values: 0x91 (4/4, 1-bar), 0xb5 (4/4, 1-bar), 0xe6 (4/4, 2-bar)
+
+### v0.5 - 2026-01-24
 - **MAJOR DISCOVERY**: Bidirectional communication confirmed and documented!
 - **NEW**: Added Request Packets section (Host → Device)
   - Type 0x01 - Connect Request (device info query)
@@ -1019,6 +1050,6 @@ This documentation is the result of independent reverse engineering for interope
 
 ---
 
-**Document Version**: 0.5  
+**Document Version**: 0.7  
 **Last Updated**: January 24, 2026  
-**Status**: Bidirectional communication working - Connect request documented!
+**Status**: Time signature lookup table implemented - all 121 patterns mapped!

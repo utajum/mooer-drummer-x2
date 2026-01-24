@@ -1,0 +1,113 @@
+<svg width="1200" height="630" viewBox="0 0 1200 630" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Neon glow filters -->
+    <filter id="glowCyan" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="glowMagenta" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="glowViolet" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
+    <!-- Gradient for background -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0a0015"/>
+      <stop offset="50%" stop-color="#1a0a2e"/>
+      <stop offset="100%" stop-color="#0a0015"/>
+    </linearGradient>
+    
+    <!-- Grid pattern -->
+    <pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse">
+      <path d="M 50 0 L 0 0 0 50" fill="none" stroke="#9d4edd" stroke-width="0.5" opacity="0.3"/>
+    </pattern>
+  </defs>
+  
+  <!-- Background -->
+  <rect width="1200" height="630" fill="url(#bgGrad)"/>
+  
+  <!-- Perspective grid (bottom half) -->
+  <g transform="translate(0, 350)">
+    <rect width="1200" height="280" fill="url(#grid)" opacity="0.4"/>
+  </g>
+  
+  <!-- Horizon glow line -->
+  <line x1="0" y1="380" x2="1200" y2="380" stroke="#9d4edd" stroke-width="3" filter="url(#glowMagenta)" opacity="0.8"/>
+  <line x1="100" y1="380" x2="1100" y2="380" stroke="#ff00ff" stroke-width="2" filter="url(#glowMagenta)"/>
+  
+  <!-- Mountains silhouette -->
+  <polyline 
+    fill="none" 
+    stroke="#9d4edd" 
+    stroke-width="2"
+    filter="url(#glowViolet)"
+    points="0,380 100,340 200,360 300,300 400,350 500,280 600,320 700,260 800,310 900,240 1000,290 1100,220 1200,280"
+  />
+  
+  <!-- Main title: DRUMMER X2 -->
+  <text x="600" y="180" text-anchor="middle" font-family="'Courier New', monospace" font-size="72" font-weight="bold" fill="#00ffff" filter="url(#glowCyan)">
+    DRUMMER X2
+  </text>
+  
+  <!-- Subtitle: USB-MIDI BRIDGE -->
+  <text x="600" y="250" text-anchor="middle" font-family="'Courier New', monospace" font-size="36" font-weight="bold" fill="#ff00ff" filter="url(#glowMagenta)">
+    USB-MIDI BRIDGE
+  </text>
+  
+  <!-- Decorative line -->
+  <line x1="300" y1="280" x2="900" y2="280" stroke="#9d4edd" stroke-width="1" filter="url(#glowViolet)"/>
+  
+  <!-- Connection diagram -->
+  <g transform="translate(600, 340)" text-anchor="middle">
+    <!-- HID box -->
+    <rect x="-380" y="-25" width="120" height="50" fill="none" stroke="#00ffff" stroke-width="2" filter="url(#glowCyan)"/>
+    <text x="-320" y="8" font-family="'Courier New', monospace" font-size="16" fill="#00ffff">USB HID</text>
+    
+    <!-- Arrow 1 -->
+    <line x1="-250" y1="0" x2="-140" y2="0" stroke="#9d4edd" stroke-width="2" filter="url(#glowViolet)"/>
+    <polygon points="-145,0 -155,-8 -155,8" fill="#9d4edd" filter="url(#glowViolet)"/>
+    
+    <!-- Browser box -->
+    <rect x="-130" y="-25" width="120" height="50" fill="none" stroke="#ff00ff" stroke-width="2" filter="url(#glowMagenta)"/>
+    <text x="-70" y="8" font-family="'Courier New', monospace" font-size="16" fill="#ff00ff">BROWSER</text>
+    
+    <!-- Arrow 2 -->
+    <line x1="0" y1="0" x2="110" y2="0" stroke="#9d4edd" stroke-width="2" filter="url(#glowViolet)"/>
+    <polygon points="105,0 95,-8 95,8" fill="#9d4edd" filter="url(#glowViolet)"/>
+    
+    <!-- MIDI box -->
+    <rect x="120" y="-25" width="120" height="50" fill="none" stroke="#00ffff" stroke-width="2" filter="url(#glowCyan)"/>
+    <text x="180" y="8" font-family="'Courier New', monospace" font-size="16" fill="#00ffff">MIDI OUT</text>
+  </g>
+  
+  <!-- URL at bottom -->
+  <text x="600" y="560" text-anchor="middle" font-family="'Courier New', monospace" font-size="24" fill="#f9f002" filter="url(#glowCyan)">
+    drummer-x2.elevatech.xyz
+  </text>
+  
+  <!-- Features text -->
+  <text x="600" y="470" text-anchor="middle" font-family="'Courier New', monospace" font-size="18" fill="#e0e0e0" opacity="0.9">
+    MIDI Clock Sync | BPM Tracking | Pattern Detection | PWA
+  </text>
+  
+  <!-- Corner accents -->
+  <path d="M 20 20 L 20 60 M 20 20 L 60 20" stroke="#00ffff" stroke-width="3" fill="none" filter="url(#glowCyan)"/>
+  <path d="M 1180 20 L 1180 60 M 1180 20 L 1140 20" stroke="#00ffff" stroke-width="3" fill="none" filter="url(#glowCyan)"/>
+  <path d="M 20 610 L 20 570 M 20 610 L 60 610" stroke="#ff00ff" stroke-width="3" fill="none" filter="url(#glowMagenta)"/>
+  <path d="M 1180 610 L 1180 570 M 1180 610 L 1140 610" stroke="#ff00ff" stroke-width="3" fill="none" filter="url(#glowMagenta)"/>
+</svg>

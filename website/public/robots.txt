@@ -1,0 +1,8 @@
+# MOOER DRUMMER X2 USB-MIDI Bridge
+# https://drummer-x2.elevatech.xyz
+
+User-agent: *
+Allow: /
+
+# Sitemap location
+Sitemap: https://drummer-x2.elevatech.xyz/sitemap-index.xml

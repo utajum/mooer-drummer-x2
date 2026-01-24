@@ -1,0 +1,10 @@
+other
+
+# Astro (website directory)
+website/dist
+website/.astro
+website/node_modules
+website/.env
+website/.env.local
+website/.env.*.local
+website/yarn.lock

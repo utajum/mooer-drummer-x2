@@ -12,6 +12,7 @@ import select
 import time
 from datetime import datetime
 from drummer_device import get_device_path
+from drummer_timesig import get_time_signature
 
 PACKET_SIZE = 64
 MAGIC_HEADER = bytes([0xAA, 0x55])
@@ -30,15 +31,6 @@ GENRES = {
     0x08: "Latin",
     0x09: "Country",
     0x0A: "Reggae",
-}
-
-# Time signature mapping (lower 6 bits of byte 8)
-TIME_SIGNATURES = {
-    0x40: "4/4",
-    0x2D: "3/4",
-    0x30: "6/8",
-    0x38: "7/8",
-    0x24: "2/4",
 }
 
 # Bar length encoding (upper 2 bits of byte 8)
@@ -273,8 +265,6 @@ class DrummerMonitor:
             parsed = self.parse_packet(data)
             if parsed and parsed["type"] == "STATUS":
                 self.current_beat_position = parsed["beat_position"]
-                if parsed["time_sig"] and not parsed["time_sig"].startswith("??"):
-                    self.current_time_sig = parsed["time_sig"]
                 if parsed["bar_length"]:
                     self.current_bar_length = parsed["bar_length"]
 
@@ -284,18 +274,20 @@ class DrummerMonitor:
             if parsed:
                 if parsed["type"] == "BPM_CHANGE":
                     bpm = parsed["bpm"]
-                    # Handle BPM wrap-around
-                    if (
-                        self.current_bpm is not None
-                        and bpm < 40
-                        and self.current_bpm > 200
-                    ):
+                    # Handle BPM wrap-around (BPM range is 40-260)
+                    # Values 0-4 are actually 256-260 (wrapped)
+                    # On startup (current_bpm is None), any value < 40 must be wrapped
+                    if bpm < 40:
                         bpm += 256
                     self.current_bpm = bpm
                 elif parsed["type"] == "GENRE_PATTERN":
                     self.current_genre_num = parsed["genre_num"]
                     self.current_genre = parsed["genre_name"]
                     self.current_pattern = parsed["pattern"]
+                    # Update time signature from lookup table
+                    self.current_time_sig = get_time_signature(
+                        self.current_genre_num, self.current_pattern
+                    )
                 elif parsed["type"] == "BANK_CHANGE":
                     self.current_bank = parsed["bank"]
 
@@ -338,14 +330,13 @@ class DrummerMonitor:
             bar_code = (time_sig_byte >> 6) & 0x03
             bar_length = BAR_LENGTHS.get(bar_code)
 
-            # Decode time signature (for now, use full byte - lower 6 bits encoding TBD)
-            time_sig = TIME_SIGNATURES.get(time_sig_byte, f"?? (0x{time_sig_byte:02x})")
+            # Note: Time signature is NOT reliably encoded in byte 8
+            # It must be derived from genre+pattern using the lookup table
 
             return {
                 "type": "STATUS",
                 "state": state,
                 "beat_position": beat_position,
-                "time_sig": time_sig,
                 "bar_length": bar_length,
                 "raw_data": data,
             }
@@ -490,14 +481,7 @@ class DrummerMonitor:
                 if parsed["type"] == "STATUS":
                     state = parsed["state"]
                     beat_pos = parsed["beat_position"]
-                    time_sig = parsed["time_sig"]
                     bar_length = parsed["bar_length"]
-
-                    # Update time signature if changed
-                    if time_sig != self.current_time_sig and not time_sig.startswith(
-                        "??"
-                    ):
-                        self.current_time_sig = time_sig
 
                     # Update bar length if changed
                     if bar_length != self.current_bar_length:
@@ -552,11 +536,8 @@ class DrummerMonitor:
                     bpm = parsed["bpm"]
 
                     # Fix BPM wrap-around for values > 255 (manual says BPM 40-260)
-                    if (
-                        self.current_bpm is not None
-                        and bpm < 40
-                        and self.current_bpm > 200
-                    ):
+                    # Values 0-4 are actually 256-260 (wrapped)
+                    if bpm < 40:
                         bpm += 256  # Unwrap BPM value
 
                     # Only display if BPM actually changed
@@ -591,6 +572,9 @@ class DrummerMonitor:
                     self.current_genre_num = genre_num
                     self.current_genre = genre_name
                     self.current_pattern = pattern_raw
+
+                    # Update time signature from lookup table
+                    self.current_time_sig = get_time_signature(genre_num, pattern_raw)
 
                     timestamp = self.timestamp()
                     if genre_changed and pattern_changed:
