@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """
 DRUMMER X2 Real-Time Monitor
-Displays current state: RUN/STOP, BPM, Genre, Pattern, Time Signature, Bank
+Displays current state: RUN/STOP, BPM, Genre, Pattern, Time Signature, Bar Length, Bank
+
+Sends connect request on startup to get device info and initial state.
 """
 
+import os
 import sys
+import select
 import time
 from datetime import datetime
 from drummer_device import get_device_path
 
-HIDRAW_DEVICE = get_device_path()  # Auto-detect or fallback to /dev/hidraw7
+PACKET_SIZE = 64
 MAGIC_HEADER = bytes([0xAA, 0x55])
 
 # Genre mapping (11 genres: 0x00-0x0A)
@@ -46,9 +50,36 @@ BAR_LENGTHS = {
 }
 
 
+def create_request_packet(packet_type, data=None):
+    """
+    Create a 64-byte request packet with AA 55 header.
+
+    Args:
+        packet_type: Packet type byte (0x01, 0x02, etc.)
+        data: Optional additional data bytes
+
+    Returns:
+        64-byte packet
+    """
+    packet = bytearray(PACKET_SIZE)
+    packet[0] = 0xAA
+    packet[1] = 0x55
+    packet[2] = packet_type
+
+    if data:
+        for i, b in enumerate(data):
+            if 3 + i < PACKET_SIZE:
+                packet[3 + i] = b
+
+    return bytes(packet)
+
+
 class DrummerMonitor:
     def __init__(self, device_path):
         self.device_path = device_path
+        self.fd = None  # File descriptor for bidirectional I/O
+        self.device_name = None  # Device name from connect response
+        self.firmware_version = None  # Firmware version from connect response
         self.current_state = None  # "RUNNING" or "STOPPED"
         self.current_bpm = None
         self.current_beat_position = None  # Current beat position in pattern
@@ -65,6 +96,216 @@ class DrummerMonitor:
     def timestamp(self):
         """Get current timestamp string"""
         return datetime.now().strftime("%H:%M:%S.%f")[:-3]
+
+    def open_device(self):
+        """Open device for bidirectional read/write"""
+        try:
+            self.fd = os.open(self.device_path, os.O_RDWR | os.O_NONBLOCK)
+            return True
+        except PermissionError:
+            print(f"ERROR: Permission denied accessing {self.device_path}")
+            print("Run with: sudo python3 drummer_monitor.py")
+            print("Or run: ./setup_drummer.sh (once) to fix permissions")
+            return False
+        except FileNotFoundError:
+            print(f"ERROR: Device {self.device_path} not found!")
+            print("Make sure the DRUMMER X2 is connected.")
+            return False
+        except OSError as e:
+            print(f"ERROR: Could not open device: {e}")
+            return False
+
+    def close_device(self):
+        """Close device file descriptor"""
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except:
+                pass
+            self.fd = None
+
+    def read_packet(self, timeout=0.1):
+        """
+        Read a single packet from device with timeout.
+
+        Args:
+            timeout: Timeout in seconds (0 for non-blocking)
+
+        Returns:
+            64-byte packet or None if no data
+        """
+        if self.fd is None:
+            return None
+
+        readable, _, _ = select.select([self.fd], [], [], timeout)
+        if self.fd in readable:
+            try:
+                return os.read(self.fd, PACKET_SIZE)
+            except OSError:
+                return None
+        return None
+
+    def write_packet(self, packet):
+        """
+        Write a packet to the device.
+
+        Args:
+            packet: 64-byte packet to send
+
+        Returns:
+            Number of bytes written, or -1 on error
+        """
+        if self.fd is None:
+            return -1
+
+        try:
+            return os.write(self.fd, packet)
+        except OSError as e:
+            print(f"Write error: {e}")
+            return -1
+
+    def flush_pending(self):
+        """Flush any pending data from the device"""
+        count = 0
+        while True:
+            data = self.read_packet(timeout=0.05)
+            if data:
+                count += 1
+            else:
+                break
+        return count
+
+    def send_connect_request(self):
+        """
+        Send connect request and collect initial state.
+
+        Returns:
+            True if successful, False otherwise
+        """
+        # Flush any pending data
+        self.flush_pending()
+
+        # Send Type 0x01 - Connect/Device Info Request
+        request1 = create_request_packet(0x01, [0x00, 0x00, 0xC8, 0xCF])
+        written = self.write_packet(request1)
+        if written < 0:
+            print("ERROR: Failed to send connect request")
+            return False
+
+        # Collect responses (timeout after 1 second)
+        start_time = time.time()
+        responses = []
+        while time.time() - start_time < 1.0 and len(responses) < 30:
+            data = self.read_packet(timeout=0.1)
+            if data:
+                responses.append(data)
+            elif responses:
+                # Got some responses and no more coming
+                break
+
+        if not responses:
+            print("ERROR: No response from device")
+            return False
+
+        # Parse responses
+        for data in responses:
+            self.parse_connect_response(data)
+
+        # Now send Type 0x02 - State Request for full state dump
+        request2 = create_request_packet(0x02, [0x00, 0x90, 0x00, 0x0A, 0x7C])
+        written = self.write_packet(request2)
+        if written < 0:
+            print("ERROR: Failed to send state request")
+            return False
+
+        # Collect more responses
+        start_time = time.time()
+        while time.time() - start_time < 1.0 and len(responses) < 50:
+            data = self.read_packet(timeout=0.1)
+            if data:
+                self.parse_connect_response(data)
+            elif time.time() - start_time > 0.3:
+                break
+
+        return True
+
+    def parse_connect_response(self, data):
+        """Parse response from connect request and update state"""
+        if len(data) < 10:
+            return
+
+        if data[0:2] != MAGIC_HEADER:
+            return
+
+        pkt_type = data[2]
+
+        # Type 0x31: Device Info
+        if pkt_type == 0x31:
+            # Extract device name (starts at byte 5, null-terminated ASCII)
+            try:
+                name_bytes = data[5:21]
+                self.device_name = name_bytes.split(b"\x00")[0].decode("ascii")
+            except:
+                self.device_name = "Unknown"
+
+            # Look for firmware version string
+            for i in range(len(data) - 7):
+                if data[i : i + 2] == b"V1":
+                    try:
+                        self.firmware_version = (
+                            data[i : i + 8].split(b"\x00")[0].decode("ascii")
+                        )
+                        break
+                    except:
+                        pass
+
+        # Type 0x02: Status
+        elif pkt_type == 0x02:
+            state_byte = data[4]
+            # Only accept definitive RUNNING (0x95) or STOPPED (0x92) states
+            # Ignore intermediate states like 0x9a (transition)
+            # Use the FIRST valid state we see (the actual current state)
+            if state_byte == 0x92 and self.current_state is None:
+                self.current_state = "STOPPED"
+            elif state_byte == 0x95 and self.current_state is None:
+                self.current_state = "RUNNING"
+
+            parsed = self.parse_packet(data)
+            if parsed and parsed["type"] == "STATUS":
+                self.current_beat_position = parsed["beat_position"]
+                if parsed["time_sig"] and not parsed["time_sig"].startswith("??"):
+                    self.current_time_sig = parsed["time_sig"]
+                if parsed["bar_length"]:
+                    self.current_bar_length = parsed["bar_length"]
+
+        # Type 0x03: Settings
+        elif pkt_type == 0x03:
+            parsed = self.parse_packet(data)
+            if parsed:
+                if parsed["type"] == "BPM_CHANGE":
+                    bpm = parsed["bpm"]
+                    # Handle BPM wrap-around
+                    if (
+                        self.current_bpm is not None
+                        and bpm < 40
+                        and self.current_bpm > 200
+                    ):
+                        bpm += 256
+                    self.current_bpm = bpm
+                elif parsed["type"] == "GENRE_PATTERN":
+                    self.current_genre_num = parsed["genre_num"]
+                    self.current_genre = parsed["genre_name"]
+                    self.current_pattern = parsed["pattern"]
+                elif parsed["type"] == "BANK_CHANGE":
+                    self.current_bank = parsed["bank"]
+
+        # Type 0x69: Extended Status
+        elif pkt_type == 0x69:
+            # Byte 5 might contain BPM
+            if len(data) > 5 and self.current_bpm is None:
+                bpm = data[5]
+                if 40 <= bpm <= 255:
+                    self.current_bpm = bpm
 
     def parse_packet(self, data):
         """Parse a 64-byte HID packet"""
@@ -85,7 +326,7 @@ class DrummerMonitor:
             ]  # Beat position counter (increments during playback)
             time_sig_byte = data[8]
 
-            # CORRECTED: 0x95 = RUNNING, 0x92 = STOPPED (inverted from original assumption)
+            # CORRECTED: 0x95 = RUNNING, 0x92 = STOPPED
             if state_byte == 0x95:
                 state = "RUNNING"
             elif state_byte == 0x92:
@@ -154,7 +395,7 @@ class DrummerMonitor:
     def display_current_status(self):
         """Display current device status (called on major changes)"""
         print()
-        print("┌" + "─" * 78 + "┐")
+        print("+" + "-" * 78 + "+")
 
         # Line 1: State and BPM
         state_str = self.current_state or "UNKNOWN"
@@ -165,9 +406,9 @@ class DrummerMonitor:
             else "?"
         )
         print(
-            f"│ State: {state_str:10s}  BPM: {bpm_str:>3s}  Beat: {beat_str:>3s}"
+            f"| State: {state_str:10s}  BPM: {bpm_str:>3s}  Beat: {beat_str:>3s}"
             + " " * 43
-            + "│"
+            + "|"
         )
 
         # Line 2: Genre, Pattern, Time Signature, Bar Length, Bank
@@ -183,18 +424,18 @@ class DrummerMonitor:
         # Display bank as 1-7 (convert from 0-6 internal representation)
         bank_str = str(self.current_bank + 1) if self.current_bank is not None else "?"
         print(
-            f"│ Genre: {genre_str:12s}  Pattern: {pattern_display:>2s}  Time: {time_sig_str:>3s}  Bars: {bar_str:>1s}  Bank: {bank_str:>2s}"
+            f"| Genre: {genre_str:12s}  Pattern: {pattern_display:>2s}  Time: {time_sig_str:>3s}  Bars: {bar_str:>1s}  Bank: {bank_str:>2s}"
             + " " * 24
-            + "│"
+            + "|"
         )
 
-        print("└" + "─" * 78 + "┘")
+        print("+" + "-" * 78 + "+")
 
     def run(self):
         """Main monitoring loop"""
-        print("╔" + "═" * 78 + "╗")
-        print("║" + " " * 25 + "DRUMMER X2 MONITOR" + " " * 35 + "║")
-        print("╚" + "═" * 78 + "╝")
+        print("=" * 80)
+        print(" " * 25 + "DRUMMER X2 MONITOR")
+        print("=" * 80)
         print()
 
         # Show if we're using auto-detected or fallback device
@@ -206,171 +447,180 @@ class DrummerMonitor:
         else:
             print(f"Device: {self.device_path} (fallback - auto-detect failed)")
 
-        print("Press Ctrl+C to stop")
-        print()
-        print("NOTE: Genre/Pattern display will populate after you change any knob")
-        print("      or switch banks. This info is not in the initial packets.")
-        print()
-        print("─" * 80)
+        # Open device for bidirectional I/O
+        if not self.open_device():
+            sys.exit(1)
 
         try:
-            with open(self.device_path, "rb") as device:
-                while True:
-                    # Read 64-byte packet
-                    data = device.read(64)
+            # Send connect request to get device info and initial state
+            print("Connecting to device...")
+            if not self.send_connect_request():
+                print("ERROR: Failed to connect to device")
+                sys.exit(1)
 
-                    if not data:
-                        continue
+            # Display device info
+            if self.device_name:
+                print(f"Device Name: {self.device_name}")
+            if self.firmware_version:
+                print(f"Firmware: {self.firmware_version}")
 
-                    # Parse packet
-                    parsed = self.parse_packet(data)
+            print()
+            print("Press Ctrl+C to stop")
+            print()
+            print("-" * 80)
 
-                    if not parsed:
-                        continue
+            # Show initial state
+            self.display_current_status()
 
-                    # Handle STATUS packets
-                    if parsed["type"] == "STATUS":
-                        state = parsed["state"]
-                        beat_pos = parsed["beat_position"]
-                        time_sig = parsed["time_sig"]
-                        bar_length = parsed["bar_length"]
+            # Main monitoring loop
+            while True:
+                # Read packet (blocking with short timeout for responsiveness)
+                data = self.read_packet(timeout=0.05)
 
-                        # Update time signature if changed
-                        if time_sig != self.current_time_sig:
-                            self.current_time_sig = time_sig
+                if not data:
+                    continue
 
-                        # Update bar length if changed
-                        if bar_length != self.current_bar_length:
-                            self.current_bar_length = bar_length
+                # Parse packet
+                parsed = self.parse_packet(data)
 
-                        # Update beat position EVERY packet
-                        prev_beat = self.current_beat_position
-                        self.current_beat_position = beat_pos
+                if not parsed:
+                    continue
 
-                        # Track max beat position to calculate progress
-                        if beat_pos > (self.max_beat_position or 0):
-                            self.max_beat_position = beat_pos
+                # Handle STATUS packets
+                if parsed["type"] == "STATUS":
+                    state = parsed["state"]
+                    beat_pos = parsed["beat_position"]
+                    time_sig = parsed["time_sig"]
+                    bar_length = parsed["bar_length"]
 
-                        # Reset max if we wrapped around (beat position decreased significantly)
-                        if prev_beat is not None and beat_pos < prev_beat - 10:
-                            self.max_beat_position = beat_pos
+                    # Update time signature if changed
+                    if time_sig != self.current_time_sig and not time_sig.startswith(
+                        "??"
+                    ):
+                        self.current_time_sig = time_sig
 
-                        # Detect state change
-                        state_changed = state != self.current_state
-                        if state_changed:
-                            self.current_state = state
+                    # Update bar length if changed
+                    if bar_length != self.current_bar_length:
+                        self.current_bar_length = bar_length
 
-                            # Display state change
-                            timestamp = self.timestamp()
-                            if state == "RUNNING":
-                                print(f"\n{timestamp}  ▶️  START")
-                                self.display_current_status()
-                            elif state == "STOPPED":
-                                print(f"\n{timestamp}  ⏸️  STOP")
-                                self.display_current_status()
-                            else:
-                                print(f"\n{timestamp}  ❓ UNKNOWN STATE")
+                    # Update beat position EVERY packet
+                    prev_beat = self.current_beat_position
+                    self.current_beat_position = beat_pos
 
-                        # Show beat position updates EVERY packet while running (smooth animation)
+                    # Track max beat position to calculate progress
+                    if beat_pos > (self.max_beat_position or 0):
+                        self.max_beat_position = beat_pos
+
+                    # Reset max if we wrapped around (beat position decreased significantly)
+                    if prev_beat is not None and beat_pos < prev_beat - 10:
+                        self.max_beat_position = beat_pos
+
+                    # Detect state change
+                    state_changed = state != self.current_state and state in [
+                        "RUNNING",
+                        "STOPPED",
+                    ]
+                    if state_changed:
+                        self.current_state = state
+
+                        # Display state change
+                        timestamp = self.timestamp()
                         if state == "RUNNING":
-                            progress = (
-                                (beat_pos / max(self.max_beat_position, 1)) * 100
-                                if self.max_beat_position
-                                else 0
-                            )
-                            bars = int(progress / 5)  # 20 bars for 100%
-                            bar_display = "█" * bars + "░" * (20 - bars)
-                            print(
-                                f"\r  Beat: {beat_pos:3d}/{self.max_beat_position or 0:3d}  [{bar_display}] {progress:5.1f}%",
-                                end="",
-                                flush=True,
-                            )
-
-                    # Handle BPM change
-                    elif parsed["type"] == "BPM_CHANGE":
-                        bpm = parsed["bpm"]
-
-                        # Fix BPM wrap-around for values > 255 (manual says BPM 40-260)
-                        if (
-                            self.current_bpm is not None
-                            and bpm < 40
-                            and self.current_bpm > 200
-                        ):
-                            bpm += 256  # Unwrap BPM value
-
-                        # Only display if BPM actually changed
-                        if bpm != self.current_bpm:
-                            old_bpm = self.current_bpm
-                            self.current_bpm = bpm
-
-                            timestamp = self.timestamp()
-                            if old_bpm is not None:
-                                delta = bpm - old_bpm
-                                print(
-                                    f"\n{timestamp}  🎵 TEMPO   BPM: {bpm:3d}  ({delta:+4d})"
-                                )
-                            else:
-                                print(f"\n{timestamp}  🎵 TEMPO   BPM: {bpm:3d}")
-
+                            print(f"\n{timestamp}  >>  START")
+                            self.display_current_status()
+                        elif state == "STOPPED":
+                            print(f"\n{timestamp}  ||  STOP")
                             self.display_current_status()
 
-                    # Handle Genre/Pattern change
-                    elif parsed["type"] == "GENRE_PATTERN":
-                        genre_num = parsed["genre_num"]
-                        genre_name = parsed["genre_name"]
-                        pattern_raw = parsed["pattern"]
-                        pattern_display = (
-                            pattern_raw + 1
-                        )  # Convert 0-10 to 1-11 for display
+                    # Show beat position updates EVERY packet while running (smooth animation)
+                    if state == "RUNNING":
+                        progress = (
+                            (beat_pos / max(self.max_beat_position, 1)) * 100
+                            if self.max_beat_position
+                            else 0
+                        )
+                        bars = int(progress / 5)  # 20 bars for 100%
+                        bar_display = "#" * bars + "-" * (20 - bars)
+                        print(
+                            f"\r  Beat: {beat_pos:3d}/{self.max_beat_position or 0:3d}  [{bar_display}] {progress:5.1f}%",
+                            end="",
+                            flush=True,
+                        )
 
-                        # Check what changed
-                        genre_changed = genre_num != self.current_genre_num
-                        pattern_changed = pattern_raw != self.current_pattern
+                # Handle BPM change
+                elif parsed["type"] == "BPM_CHANGE":
+                    bpm = parsed["bpm"]
 
-                        self.current_genre_num = genre_num
-                        self.current_genre = genre_name
-                        self.current_pattern = pattern_raw
+                    # Fix BPM wrap-around for values > 255 (manual says BPM 40-260)
+                    if (
+                        self.current_bpm is not None
+                        and bpm < 40
+                        and self.current_bpm > 200
+                    ):
+                        bpm += 256  # Unwrap BPM value
+
+                    # Only display if BPM actually changed
+                    if bpm != self.current_bpm:
+                        old_bpm = self.current_bpm
+                        self.current_bpm = bpm
 
                         timestamp = self.timestamp()
-                        if genre_changed and pattern_changed:
+                        if old_bpm is not None:
+                            delta = bpm - old_bpm
                             print(
-                                f"\n{timestamp}  🎸 GENRE/PATTERN  {genre_name} / Pattern {pattern_display}"
+                                f"\n{timestamp}  TEMPO   BPM: {bpm:3d}  ({delta:+4d})"
                             )
-                        elif genre_changed:
-                            print(f"\n{timestamp}  🎸 GENRE    {genre_name}")
-                        elif pattern_changed:
-                            print(f"\n{timestamp}  🥁 PATTERN  {pattern_display}")
+                        else:
+                            print(f"\n{timestamp}  TEMPO   BPM: {bpm:3d}")
 
                         self.display_current_status()
 
-                    # Handle Bank change
-                    elif parsed["type"] == "BANK_CHANGE":
-                        bank_raw = parsed["bank"]
-                        bank_display = bank_raw + 1  # Convert 0-6 to 1-7 for display
-                        if bank_raw != self.current_bank:
-                            self.current_bank = bank_raw
-                            timestamp = self.timestamp()
-                            print(f"\n{timestamp}  🏦 BANK     {bank_display}")
-                            self.display_current_status()
+                # Handle Genre/Pattern change
+                elif parsed["type"] == "GENRE_PATTERN":
+                    genre_num = parsed["genre_num"]
+                    genre_name = parsed["genre_name"]
+                    pattern_raw = parsed["pattern"]
+                    pattern_display = (
+                        pattern_raw + 1
+                    )  # Convert 0-10 to 1-11 for display
 
-                    # Ignore confirmation packets (0x94, 0x97)
-                    elif parsed["type"] in ["PATTERN_CONFIRM", "TIMESIG_UPDATE"]:
-                        pass  # Silent, these follow genre/pattern changes
+                    # Check what changed
+                    genre_changed = genre_num != self.current_genre_num
+                    pattern_changed = pattern_raw != self.current_pattern
 
-        except FileNotFoundError:
-            print(f"\n❌ ERROR: Device {self.device_path} not found!")
-            print("Make sure the DRUMMER X2 is connected.")
-            sys.exit(1)
+                    self.current_genre_num = genre_num
+                    self.current_genre = genre_name
+                    self.current_pattern = pattern_raw
 
-        except PermissionError:
-            print(f"\n❌ ERROR: Permission denied accessing {self.device_path}")
-            print("Run with: sudo python3 drummer_monitor.py")
-            print("Or run: ./setup_drummer.sh (once) to fix permissions")
-            sys.exit(1)
+                    timestamp = self.timestamp()
+                    if genre_changed and pattern_changed:
+                        print(
+                            f"\n{timestamp}  GENRE/PATTERN  {genre_name} / Pattern {pattern_display}"
+                        )
+                    elif genre_changed:
+                        print(f"\n{timestamp}  GENRE    {genre_name}")
+                    elif pattern_changed:
+                        print(f"\n{timestamp}  PATTERN  {pattern_display}")
+
+                    self.display_current_status()
+
+                # Handle Bank change
+                elif parsed["type"] == "BANK_CHANGE":
+                    bank_raw = parsed["bank"]
+                    bank_display = bank_raw + 1  # Convert 0-6 to 1-7 for display
+                    if bank_raw != self.current_bank:
+                        self.current_bank = bank_raw
+                        timestamp = self.timestamp()
+                        print(f"\n{timestamp}  BANK     {bank_display}")
+                        self.display_current_status()
+
+                # Ignore confirmation packets (0x94, 0x97)
+                elif parsed["type"] in ["PATTERN_CONFIRM", "TIMESIG_UPDATE"]:
+                    pass  # Silent, these follow genre/pattern changes
 
         except KeyboardInterrupt:
             print()
-            print("─" * 80)
+            print("-" * 80)
             print()
             print("Monitor stopped.")
             print()
@@ -379,15 +629,19 @@ class DrummerMonitor:
             print()
 
         except Exception as e:
-            print(f"\n❌ ERROR: {e}")
+            print(f"\nERROR: {e}")
             import traceback
 
             traceback.print_exc()
             sys.exit(1)
 
+        finally:
+            self.close_device()
+
 
 def main():
-    monitor = DrummerMonitor(HIDRAW_DEVICE)
+    device_path = get_device_path()
+    monitor = DrummerMonitor(device_path)
     monitor.run()
 
 

@@ -1,6 +1,6 @@
 # MOOER DRUMMER X2 - USB HID Protocol Documentation
 
-**Version**: 0.4 (Work in Progress)  
+**Version**: 0.5 (Work in Progress)  
 **Date**: January 24, 2026  
 **Status**: Reverse-engineered protocol (unofficial)
 
@@ -54,11 +54,17 @@ The DRUMMER X2 communicates via USB HID using 64-byte packets. The device sends 
 ### Communication Pattern
 
 ```
-Device → Host:  Burst of 16 packets every ~160ms
-Host → Device:  Not observed (read-only monitoring so far)
+Host → Device:  Connect request (Type 0x01) to initialize communication
+Device → Host:  Device info response (Type 0x31) + state dump
+Host → Device:  State request (Type 0x02) to query full state
+Device → Host:  Continuous status packets (Type 0x02, 0x03) every ~160ms
 ```
 
-The device sends two main types of packets, distinguished by a **magic header** and **type byte**.
+The device supports **bidirectional communication**:
+- **Host → Device**: Request packets to query state or send commands
+- **Device → Host**: Response packets with device info, status, and settings
+
+All packets use the same **magic header** (`0xAA 0x55`) and **type byte** format.
 
 ---
 
@@ -92,6 +98,145 @@ All packets follow this general structure:
 ---
 
 ## Packet Types
+
+### Request Packets (Host → Device)
+
+#### Type `0x01` - Connect Request
+
+**Purpose**: Initial connection request to query device information and trigger state dump
+
+**Structure**:
+```
+Offset  0   1   2   3   4   5   6   7   ...  63
+        ┌───┬───┬───┬───┬───┬───┬───┬───┬─────┬───┐
+Bytes   │AA │55 │01 │00 │00 │C8 │CF │00 │ ... │00 │
+        └───┴───┴───┴───┴───┴───┴───┴───┴─────┴───┘
+Field   │ Magic │Typ│    Optional data    │Padding│
+```
+
+**Fields**:
+- **Bytes 0-1**: Magic header `0xAA 0x55`
+- **Byte 2**: Packet type `0x01`
+- **Bytes 3-6**: Optional parameters (can be zeros)
+- **Bytes 7-63**: Padding (zeros)
+
+**Response**: Device responds with:
+1. **Type 0x31** - Device Info (name, firmware version)
+2. **Type 0x02** - Status packets (running state, beat position, time signature)
+
+**Example Request**:
+```hex
+AA 55 01 00 00 C8 CF 00 00 00 00 00 00 00 00 00 ...  (64 bytes)
+```
+
+**Minimal Request** (also works):
+```hex
+AA 55 01 00 00 00 00 00 00 00 00 00 00 00 00 00 ...  (64 bytes)
+```
+
+---
+
+#### Type `0x02` - State Request
+
+**Purpose**: Request full device state dump (BPM, genre, pattern, bank, time signature)
+
+**Structure**:
+```
+Offset  0   1   2   3   4   5   6   7   8   9   ...  63
+        ┌───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬─────┬───┐
+Bytes   │AA │55 │02 │00 │90 │00 │0A │7C │00 │00 │ ... │00 │
+        └───┴───┴───┴───┴───┴───┴───┴───┴───┴───┴─────┴───┘
+Field   │ Magic │Typ│    Request parameters     │Padding│
+```
+
+**Fields**:
+- **Bytes 0-1**: Magic header `0xAA 0x55`
+- **Byte 2**: Packet type `0x02`
+- **Byte 3**: Reserved (`0x00`)
+- **Byte 4**: Mode byte (`0x90` observed)
+- **Bytes 5-7**: Additional parameters
+- **Bytes 8-63**: Padding (zeros)
+
+**Response**: Device responds with multiple packets:
+1. **Type 0x69** - Extended status (BPM info)
+2. **Type 0x03 mode 0x91** - Bank number
+3. **Type 0x03 mode 0x93** - Genre and pattern
+4. **Type 0x03 mode 0x94** - Pattern confirmation
+5. **Type 0x03 mode 0x96** - BPM value
+6. **Type 0x03 mode 0x97** - Time signature update
+7. **Type 0x02** - Status packets (continuous)
+
+**Example Request**:
+```hex
+AA 55 02 00 90 00 0A 7C 00 00 00 00 00 00 00 00 ...  (64 bytes)
+```
+
+---
+
+### Response Packets (Device → Host)
+
+#### Type `0x31` - Device Info Response
+
+**Purpose**: Returns device identification and firmware version
+
+**Structure**:
+```
+Offset  0   1   2   3   4   5        21  22       30  ...
+        ┌───┬───┬───┬───┬───┬────────┬───┬────────┬───────┐
+Bytes   │AA │55 │31 │00 │00 │ name   │00 │version │ ...   │
+        └───┴───┴───┴───┴───┴────────┴───┴────────┴───────┘
+Field   │ Magic │Typ│Res│Res│ ASCII  │NUL│ ASCII  │Config │
+```
+
+**Fields**:
+- **Bytes 0-1**: Magic header `0xAA 0x55`
+- **Byte 2**: Packet type `0x31`
+- **Bytes 3-4**: Reserved (`0x00 0x00`)
+- **Bytes 5-20**: Device name (ASCII, null-terminated): `"drummer x2"`
+- **Bytes 21+**: Firmware version string: `"V1.2.1"` (at offset ~37)
+
+**Example Response**:
+```hex
+AA 55 31 00 00 64 72 75 6D 6D 65 72 20 78 32 00 ...
+                d  r  u  m  m  e  r     x  2  NUL
+```
+
+**Parsed Values**:
+- Device name: `"drummer x2"`
+- Firmware: `"V1.2.1"`
+
+---
+
+#### Type `0x69` - Extended Status Response
+
+**Purpose**: Extended status information (sent in response to Type 0x02 request)
+
+**Structure**:
+```
+Offset  0   1   2   3   4   5   6   7   8   9   ...
+        ┌───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬─────
+Bytes   │AA │55 │69 │02 │98 │78 │00 │08 │00 │09 │ ...
+        └───┴───┴───┴───┴───┴───┴───┴───┴───┴───┴─────
+Field   │ Magic │Typ│??│Mod│BPM│    Extended data   │
+```
+
+**Fields**:
+- **Bytes 0-1**: Magic header `0xAA 0x55`
+- **Byte 2**: Packet type `0x69`
+- **Byte 3**: Unknown (`0x02` observed)
+- **Byte 4**: Mode byte (`0x98` observed)
+- **Byte 5**: BPM value (e.g., `0x78` = 120 BPM)
+- **Bytes 6+**: Extended status data
+
+**Example Response**:
+```hex
+AA 55 69 02 98 78 00 08 00 09 ...
+             ^^ ^^
+             |  BPM=120 (0x78)
+             Mode=0x98
+```
+
+---
 
 ### Type `0x02` - Status Packet
 
@@ -217,13 +362,16 @@ AA 55 03 00 93 02 05 26 C1 09 05 04 04 6E 00 04 00 00 00 04 ...
 
 | Value  | Name                | Observed In      | Description                              |
 |--------|---------------------|------------------|------------------------------------------|
-| `0x95` | RUNNING             | Type 0x02        | Pattern is playing                       |
-| `0x92` | STOPPED             | Type 0x02        | Pattern is stopped                       |
+| `0x90` | STATE_REQUEST       | Type 0x02 (req)  | State request mode byte                  |
 | `0x91` | BANK_CHANGE         | Type 0x03        | Bank selection changed                   |
+| `0x92` | STOPPED             | Type 0x02        | Pattern is stopped                       |
 | `0x93` | GENRE_PATTERN       | Type 0x03        | Genre or pattern changed                 |
 | `0x94` | PATTERN_CONFIRM     | Type 0x03        | Pattern change confirmation              |
+| `0x95` | RUNNING             | Type 0x02        | Pattern is playing                       |
 | `0x96` | BPM_CHANGE          | Type 0x03        | Tempo/BPM changed                        |
 | `0x97` | TIMESIG_UPDATE      | Type 0x03        | Time signature updated                   |
+| `0x98` | EXTENDED_STATUS     | Type 0x69        | Extended status mode byte                |
+| `0x9a` | TRANSITION          | Type 0x02        | State transition (brief)                 |
 
 **Note**: Type 0x03 packets often come in sequences (e.g., 0x93 → 0x94 → 0x97 when changing genre).
 
@@ -730,47 +878,30 @@ AA 55 03 00 96 04 00 XX XX XX ...
 
 ## Tools
 
-Several Python tools have been created to work with the DRUMMER X2:
-
 ### `drummer_monitor.py`
-**Purpose**: Real-time monitor showing RUN/STOP state and BPM  
+**Purpose**: Real-time monitor displaying all device state information  
 **Usage**: `sudo python3 drummer_monitor.py`  
 **Features**:
-- Clean output showing current state
-- BPM change detection with deltas
-- Handles BPM wrap-around correctly (v0.2+)
+- **Connect request on startup**: Sends Type 0x01 + Type 0x02 to get initial state
+- **Device info display**: Shows device name and firmware version
+- Play/Stop state (RUNNING/STOPPED)
+- BPM with real-time updates and wrap-around handling
+- Beat position with real-time progress bar
+- Genre name (decoded from device codes)
+- Pattern number (1-11)
+- Time signature (4/4, 3/4, 6/8, etc.)
+- Bar length (1, 2, 4, or 8 bars)
+- Bank number (1-7)
+- Clean, formatted display with box drawing characters
 
-### `drummer_parser_verbose.py`
-**Purpose**: Detailed packet analysis with byte-level change tracking  
-**Usage**: `sudo python3 drummer_parser_verbose.py [--log filename.txt] [-v]`  
+### `drummer_test_comm.py`
+**Purpose**: Test bidirectional USB HID communication with DRUMMER X2  
+**Usage**: `sudo python3 drummer_test_comm.py`  
 **Features**:
-- Shows all header bytes
-- Tracks byte-by-byte changes
-- Detects frame counter jumps
-- Logs to file for offline analysis
-
-### `drummer_debug.py`
-**Purpose**: Raw packet dumper with hex/decimal/binary output  
-**Usage**: `sudo python3 drummer_debug.py`  
-**Features**:
-- Complete packet hexdump
-- Decimal and binary representation
-- Non-zero byte analysis
-- Useful for initial exploration
-
-### `drummer_knob_capture.py`
-**Purpose**: Guided capture to identify genre/pattern/beat position bytes  
-**Usage**: `sudo python3 drummer_knob_capture.py`  
-**Features**:
-- Manual phase advancement
-- Prompts for genre, pattern, and time signature changes
-- Detects and logs byte changes
-- Creates timestamped log file
-
-### `setup_drummer.sh`
-**Purpose**: Install udev rule for non-root access  
-**Usage**: `./setup_drummer.sh`  
-**Result**: Device accessible without sudo after replug
+- Sends Type 0x01 (Connect) and Type 0x02 (State Request) packets
+- Displays all response packets with parsed fields
+- Shows device name, firmware, BPM, genre, pattern, bank
+- Useful for protocol debugging and development
 
 ---
 
@@ -798,7 +929,7 @@ This protocol documentation was created through:
 ### Medium Priority
 - [ ] Reverse-engineer CRC/checksum algorithm (bytes 6-9)
 - [ ] Determine if fill state is transmitted
-- [ ] Test bi-directional communication (send commands to device)
+- [x] Test bi-directional communication (send commands to device) - COMPLETE
 - [ ] Document all 121 patterns with their time signatures
 - [ ] Verify all genre names and order match device exactly
 
@@ -831,7 +962,21 @@ This documentation is the result of independent reverse engineering for interope
 
 ## Changelog
 
-### v0.4 - 2026-01-24 (Current)
+### v0.5 - 2026-01-24 (Current)
+- **MAJOR DISCOVERY**: Bidirectional communication confirmed and documented!
+- **NEW**: Added Request Packets section (Host → Device)
+  - Type 0x01 - Connect Request (device info query)
+  - Type 0x02 - State Request (full state dump)
+- **NEW**: Added Response Packets section (Device → Host)
+  - Type 0x31 - Device Info Response (name, firmware)
+  - Type 0x69 - Extended Status Response
+- Updated Communication Pattern to reflect bidirectional protocol
+- Added new state values: 0x90 (STATE_REQUEST), 0x98 (EXTENDED_STATUS), 0x9a (TRANSITION)
+- Added `drummer_test_comm.py` tool documentation
+- Updated `drummer_monitor.py` to send connect request on startup
+- Monitor now displays device name and firmware version
+
+### v0.4 - 2026-01-24
 - **MAJOR DISCOVERY**: Identified bar length encoding (upper 2 bits of byte 8)
 - **NEW**: Added complete Bar Length Encoding section
 - Documented compound nature of byte 8 (time signature + bar length)
@@ -874,6 +1019,6 @@ This documentation is the result of independent reverse engineering for interope
 
 ---
 
-**Document Version**: 0.3  
+**Document Version**: 0.5  
 **Last Updated**: January 24, 2026  
-**Status**: Critical fixes applied - Beat position tracking working!
+**Status**: Bidirectional communication working - Connect request documented!
