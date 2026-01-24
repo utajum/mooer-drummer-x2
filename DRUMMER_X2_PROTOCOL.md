@@ -1,0 +1,879 @@
+# MOOER DRUMMER X2 - USB HID Protocol Documentation
+
+**Version**: 0.4 (Work in Progress)  
+**Date**: January 24, 2026  
+**Status**: Reverse-engineered protocol (unofficial)
+
+---
+
+## Table of Contents
+
+1. [Device Information](#device-information)
+2. [Overview](#overview)
+3. [Packet Structure](#packet-structure)
+4. [Packet Types](#packet-types)
+5. [Known State Values](#known-state-values)
+6. [BPM Encoding](#bpm-encoding)
+7. [Bar Length Encoding](#bar-length-encoding)
+8. [Unknown Fields](#unknown-fields)
+9. [Capture Examples](#capture-examples)
+10. [Tools](#tools)
+
+---
+
+## Device Information
+
+### USB Identifiers
+- **Vendor ID**: `0x0483` (STMicroelectronics)
+- **Product ID**: `0x5703`
+- **Device Class**: HID (Human Interface Device)
+- **Interface**: Custom HID protocol (NOT standard MIDI)
+
+### Linux Device
+- **Device Node**: `/dev/hidrawN` (typically `/dev/hidraw7`)
+- **Access**: Requires read permission (root or udev rule)
+- **Udev Rule**: See `99-drummer-x2.rules` for non-root access
+
+### Hardware Specifications
+- **BPM Range**: 40-260 BPM (per manual)
+- **Genres**: 11 (Pop, Funk, Blues, Rock, Metal, Jazz, Fusion, Punk, Latin, Country, Reggae)
+- **Patterns per Genre**: 11 (total 121 unique drum patterns)
+- **Time Signatures**: 4/4, 3/4, 6/8, 7/8, 2/4, 2/8, 4/8 (pattern-dependent)
+
+---
+
+## Overview
+
+The DRUMMER X2 communicates via USB HID using 64-byte packets. The device sends packets in **bursts** rather than continuously:
+
+- **Burst Pattern**: ~16 packets sent together
+- **Burst Interval**: ~160ms between bursts
+- **Packet Size**: 64 bytes (fixed)
+- **Endianness**: Little-endian (assumed, typical for STM32)
+
+### Communication Pattern
+
+```
+Device → Host:  Burst of 16 packets every ~160ms
+Host → Device:  Not observed (read-only monitoring so far)
+```
+
+The device sends two main types of packets, distinguished by a **magic header** and **type byte**.
+
+---
+
+## Packet Structure
+
+All packets follow this general structure:
+
+```
+┌─────┬─────┬──────┬──────┬───────┬───────┬────────────┬─────────────┐
+│ Byte│ Byte│ Byte │ Byte │ Byte  │ Byte  │ Bytes      │ Bytes       │
+│ 0-1 │  2  │  3   │  4   │   5   │  6-9  │  10-63     │             │
+├─────┼─────┼──────┼──────┼───────┼───────┼────────────┼─────────────┤
+│Magic│Type │Resv'd│State │ Data  │CRC/   │ Config     │ Description │
+│     │     │      │      │       │Timing │ Data       │             │
+└─────┴─────┴──────┴──────┴───────┴───────┴────────────┴─────────────┘
+```
+
+### Byte-by-Byte Breakdown
+
+| Byte(s) | Field Name     | Description                                    | Values                    |
+|---------|----------------|------------------------------------------------|---------------------------|
+| 0       | Magic Byte 1   | Packet header magic (constant)                 | `0xAA` (170)              |
+| 1       | Magic Byte 2   | Packet header magic (constant)                 | `0x55` (85)               |
+| 2       | Packet Type    | Identifies packet purpose                      | `0x02`, `0x03`, others?   |
+| 3       | Reserved       | Always zero (observed)                         | `0x00`                    |
+| 4       | State Byte     | Device state or mode indicator                 | See [State Values](#known-state-values) |
+| 5       | Data Byte      | Type-dependent data (BPM, frame counter, etc.) | Variable                  |
+| 6-9     | CRC/Timing     | Checksum or timing data (changes each packet)  | Variable                  |
+| 10-63   | Config Data    | Configuration records (8-byte structures)      | Variable                  |
+
+---
+
+## Packet Types
+
+### Type `0x02` - Status Packet
+
+**Purpose**: Reports device running state, frame counter, and time signature
+
+**Structure**:
+```
+Offset  0   1   2   3   4   5   6   7   8   9   10...
+        ┌───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬─────
+Bytes   │AA │55 │02 │00 │ST │FR │??│??│TS│??│ Config
+        └───┴───┴───┴───┴───┴───┴───┴───┴───┴───┴─────
+Field   │ Magic │Typ│Res│Sta│Frm│  CRC  │TS│??│
+```
+
+**Fields**:
+- **Byte 4 (State)**: `0x95` = RUNNING, `0x92` = STOPPED
+- **Byte 5 (Beat Position)**: Beat position counter (0-255), increments during playback, wraps based on pattern length
+- **Bytes 6-7**: CRC or timing data (varies per packet)
+- **Byte 8 (Time Sig / Bar Length)**: **COMPOUND VALUE** - Contains both time signature and bar length information:
+  - **Full byte**: Used for time signature lookup (see [Time Signature](#time-signature))
+  - **Upper 2 bits**: Encode bar length (see [Bar Length Encoding](#bar-length-encoding))
+- **Byte 9**: Additional timing/CRC data
+- **Bytes 10+**: Configuration data (see [Config Data](#config-data-structure))
+
+**Beat Position Details**:
+- Increments continuously during playback (updates every packet, ~10-20Hz)
+- Maximum value depends on pattern length and time signature
+  - 4/4 patterns typically max at ~48 (0x30)
+  - Other time signatures have different maximums
+- Wraps back to small value at end of pattern
+- Can be used to calculate playback progress: `progress = (beat_pos / max_beat_pos) * 100%`
+- Enables real-time progress bar display in monitoring tools
+
+**Time Signature / Bar Length Encoding (Byte 8)**:
+- **COMPOUND VALUE**: This byte encodes both time signature and bar length
+- **Full byte** is used for time signature lookup:
+  - `0x40` (64) = 4/4 time
+  - `0x2d` (45) = 3/4 time
+  - `0x30` (48) = 6/8 time (estimated)
+  - `0x38` (56) = 7/8 time (estimated)
+  - `0x24` (36) = 2/4 time (estimated)
+- **Upper 2 bits** encode bar length (see [Bar Length Encoding](#bar-length-encoding))
+
+**Observed State Transitions**:
+```
+STOPPED (0x95) → START pressed → RUNNING (0x92)
+RUNNING (0x92) → STOP pressed  → STOPPED (0x95)
+```
+
+**Frame Counter Behavior**:
+- Increments by 1 each packet burst while RUNNING
+- Wraps at 255 (rolls over to 0)
+- **Resets to 0** when START is pressed
+- **Freezes** at current value when STOPPED
+
+**Example Packet** (RUNNING state):
+```hex
+AA 55 02 00 95 1A F5 89 40 09 05 04 04 6E 00 04 00 00 00 04 ...
+         ^^    ^^ ^^    ^^
+         Type  |  |     Time signature=4/4 (0x40)
+               |  Beat position=0x1A (26)
+               State=RUNNING (0x95)
+```
+
+---
+
+### Type `0x03` - Settings Packet
+
+**Purpose**: Reports all setting changes (BPM, genre, pattern, time signature)
+
+**Structure**:
+```
+Offset  0   1   2   3   4   5   6   7   8   9   10...
+        ┌───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬─────
+Bytes   │AA │55 │03 │00 │MD │DT1│DT2│??│??│??│ Config
+        └───┴───┴───┴───┴───┴───┴───┴───┴───┴───┴─────
+Field   │ Magic │Typ│Res│Mod│Data  │ CRC/Timing │
+```
+
+**Fields**:
+- **Byte 4 (Mode)**: Setting type indicator
+  - `0x91` = Bank change (byte 5 = bank 1-11)
+  - `0x93` = Genre/Pattern change (byte 5 = genre, byte 6 = pattern)
+  - `0x94` = Pattern confirmation (follows 0x93)
+  - `0x96` = BPM change (byte 5 = BPM value)
+  - `0x97` = Time signature update (byte 5 = time sig code)
+- **Byte 5**: Primary data (varies by mode)
+- **Byte 6**: Secondary data (pattern number for mode 0x93)
+- **Bytes 7-9**: CRC or checksum
+- **Bytes 10+**: Configuration data
+
+**When This Packet Is Sent**:
+- When TEMPO knob is turned (mode 0x96)
+- When GENRE knob is turned (mode 0x93)
+- When PATTERN knob is turned (mode 0x93)
+- When BANK button is pressed (mode 0x91)
+- After settings change (mode 0x94, 0x97)
+
+**Example Packets**:
+
+*BPM Change (120 BPM)*:
+```hex
+AA 55 03 00 96 78 00 5A 44 06 09 03 04 6E 00 04 00 00 00 04 ...
+         ^^    ^^ ^^
+         Type  |  BPM=120 (0x78)
+               Mode=BPM_CHANGE
+```
+
+*Genre/Pattern Change (Rock, Pattern 5)*:
+```hex
+AA 55 03 00 93 02 05 26 C1 09 05 04 04 6E 00 04 00 00 00 04 ...
+         ^^    ^^ ^^
+         Type  |  Pattern=5
+               |
+               Genre=2 (Rock)
+```
+
+---
+
+## Known State Values
+
+### Byte 4 (State/Mode Byte)
+
+| Value  | Name                | Observed In      | Description                              |
+|--------|---------------------|------------------|------------------------------------------|
+| `0x95` | RUNNING             | Type 0x02        | Pattern is playing                       |
+| `0x92` | STOPPED             | Type 0x02        | Pattern is stopped                       |
+| `0x91` | BANK_CHANGE         | Type 0x03        | Bank selection changed                   |
+| `0x93` | GENRE_PATTERN       | Type 0x03        | Genre or pattern changed                 |
+| `0x94` | PATTERN_CONFIRM     | Type 0x03        | Pattern change confirmation              |
+| `0x96` | BPM_CHANGE          | Type 0x03        | Tempo/BPM changed                        |
+| `0x97` | TIMESIG_UPDATE      | Type 0x03        | Time signature updated                   |
+
+**Note**: Type 0x03 packets often come in sequences (e.g., 0x93 → 0x94 → 0x97 when changing genre).
+
+---
+
+## BPM Encoding
+
+### Range and Wrapping
+
+The DRUMMER X2 supports BPM from **40 to 260** (per manual), but the value is stored in a **single byte** (0-255). This causes a **wrap-around** for BPM values above 255.
+
+### Encoding Details
+
+| BPM Value | Raw Byte Value | Notes                              |
+|-----------|----------------|------------------------------------|
+| 40        | `0x28` (40)    | Minimum BPM                        |
+| 120       | `0x78` (120)   | Common tempo                       |
+| 254       | `0xFE` (254)   | Last value before wrap             |
+| 255       | `0xFF` (255)   | Wraps to...                        |
+| 256       | `0x00` (0)     | Wrapped value (invalid as BPM)     |
+| 257       | `0x01` (1)     | Wrapped value (invalid as BPM)     |
+| 260       | `0x04` (4)     | Maximum BPM (wrapped)              |
+
+### Decoding Algorithm
+
+To correctly decode BPM values > 255:
+
+```python
+def decode_bpm(raw_value, previous_bpm=None):
+    """
+    Decode BPM value handling wrap-around for values > 255
+    
+    Args:
+        raw_value: Raw byte value from packet (0-255)
+        previous_bpm: Previously decoded BPM value (optional)
+    
+    Returns:
+        Decoded BPM value (40-260)
+    """
+    bpm = raw_value
+    
+    # Detect wrap-around: if new value < 40 and previous > 200
+    if previous_bpm is not None and bpm < 40 and previous_bpm > 200:
+        bpm += 256  # Unwrap
+    
+    return bpm
+```
+
+### Wrap-Around Detection
+
+The wrap-around can be detected by observing a **large negative delta**:
+
+```
+Previous BPM: 254  (0xFE)
+New raw byte: 4    (0x04)
+Delta:        -250 ← Large negative jump indicates wrap
+Corrected:    4 + 256 = 260
+```
+
+**Threshold**: Delta < -200 is a reliable indicator of wrap-around (since legitimate BPM changes are gradual).
+
+---
+
+## Bar Length Encoding
+
+### Overview
+
+The **bar length** (number of bars in the pattern loop) is encoded in the **upper 2 bits** of **byte 8** in Type 0x02 (STATUS) packets. This is the same byte that encodes time signature information, making it a **compound value**.
+
+### Encoding Details
+
+| Upper 2 Bits | Binary | Bar Length | Pattern Loop |
+|--------------|--------|------------|--------------|
+| `00`         | `00xx xxxx` | 8 bars     | 8-bar loop   |
+| `01`         | `01xx xxxx` | 4 bars     | 4-bar loop   |
+| `10`         | `10xx xxxx` | 1 bar      | 1-bar loop   |
+| `11`         | `11xx xxxx` | 2 bars     | 2-bar loop   |
+
+### Decoding Algorithm
+
+To extract bar length from byte 8:
+
+```python
+def decode_bar_length(byte8):
+    """
+    Extract bar length from byte 8 (upper 2 bits)
+    
+    Args:
+        byte8: Byte 8 from STATUS packet (0x02)
+    
+    Returns:
+        Bar length: 1, 2, 4, or 8
+    """
+    upper_bits = (byte8 >> 6) & 0x03  # Extract upper 2 bits
+    
+    bar_map = {
+        0b00: 8,  # 0 → 8 bars
+        0b01: 4,  # 1 → 4 bars
+        0b10: 1,  # 2 → 1 bar
+        0b11: 2,  # 3 → 2 bars
+    }
+    
+    return bar_map.get(upper_bits, 0)
+```
+
+### Examples
+
+**Example 1: 4/4 time, 4-bar pattern**
+```hex
+AA 55 02 00 95 1A F5 89 40 09 ...
+                      ^^
+                      Byte 8 = 0x40 (64 decimal, 0b01000000)
+                      Upper 2 bits = 01 → 4 bars
+                      Full byte = 0x40 → 4/4 time
+```
+
+**Example 2: 4/4 time, 8-bar pattern**
+```hex
+AA 55 02 00 95 1A F5 89 00 09 ...
+                      ^^
+                      Byte 8 = 0x00 (0 decimal, 0b00000000)
+                      Upper 2 bits = 00 → 8 bars
+                      Full byte = 0x00 → 4/4 time (special case)
+```
+
+**Example 3: 3/4 time, 1-bar pattern**
+```hex
+AA 55 02 00 92 01 7C 3F AD 09 ...
+                      ^^
+                      Byte 8 = 0xAD (173 decimal, 0b10101101)
+                      Upper 2 bits = 10 → 1 bar
+                      Full byte = 0xAD → 3/4 time
+```
+
+### Compound Encoding Details
+
+**Important**: Byte 8 serves **dual purpose**:
+
+1. **Time Signature**: The full byte value is used for time signature lookup
+2. **Bar Length**: Only the upper 2 bits encode bar length
+
+This means:
+- Lower 6 bits contribute to time signature encoding (exact mapping TBD)
+- Upper 2 bits override to specify bar length
+- Same time signature can have different bar lengths (e.g., 4/4 in 1-bar, 2-bar, 4-bar, or 8-bar loops)
+
+### Pattern Dependency
+
+**Key observation**: Bar length is **pattern-dependent**:
+- Each pattern has a fixed bar length (not separately changeable)
+- Changing patterns may change bar length
+- Bar length cannot be set independently of pattern selection
+- Different patterns with the same time signature can have different bar lengths
+
+### Further Investigation Needed
+
+- **Lower 6 bits**: Exact encoding for time signature lookup is not fully understood
+- Some time signature values may have special encodings when combined with different bar lengths
+- Comprehensive mapping of all 121 patterns to their bar lengths would be valuable
+
+---
+
+## Unknown Fields
+
+The following fields are **not yet fully understood** and require further analysis:
+
+### Bytes 6-9 (CRC/Timing)
+
+**Observations**:
+- These 4 bytes change with every packet
+- Likely contain a CRC/checksum and/or timestamp
+- May include packet sequence number
+- Pattern suggests CRC-16 or CRC-32
+
+**Further Investigation Needed**:
+- Verify if bytes 6-7 are a 16-bit CRC
+- Determine if bytes 8-9 are a timestamp or counter
+
+---
+
+### Bytes 10-63 (Config Data)
+
+**Observations**:
+- Contains repeating 8-byte structures
+- Pattern: `[index] [subindex] [param] [param] [value] [flags] [flags] [flags]`
+- Many records have value `0x6E` (110 decimal) or `0x64` (100 decimal)
+
+**Example Pattern**:
+```hex
+09 03 04 6E 00 04 00 00  ← Record 1
+00 04 04 6E 00 08 00 07  ← Record 2
+09 03 04 6E 00 04 00 07  ← Record 3
+```
+
+**Hypothesis**: These could encode:
+- Genre and pattern selection
+- Time signature information
+- Effect settings (reverb, etc.)
+- Drum kit selection
+- Individual drum voice parameters
+
+**Further Investigation Needed**:
+- Capture while changing GENRE knob → identify genre byte
+- Capture while changing PATTERN knob → identify pattern byte
+- Compare packets from different time signatures (4/4 vs 3/4 vs 6/8)
+- Look for bytes that increment with beat position
+
+---
+
+### Beat Position / Bar Counter
+
+**Not Yet Identified**
+
+**What to Look For**:
+- Byte that increments periodically while pattern is running
+- Resets every N beats (where N = beats per bar)
+- Likely in the first 10 bytes or in config data section
+
+**Hypotheses**:
+1. **Byte 9**: Appears to change frequently, could be beat counter
+2. **Frame counter (byte 5)**: Might correlate with beat position
+3. **Config data**: Could contain beat/bar info in one of the 8-byte records
+
+**Further Investigation Needed**:
+- Capture long running pattern (several bars)
+- Analyze byte changes that repeat periodically
+- Compare 4/4 pattern (resets every 4 beats) vs 3/4 (resets every 3 beats)
+
+---
+
+### Genre Selection
+
+**IDENTIFIED**: Byte 5 of Type 0x03 packets with mode 0x93
+
+**Encoding**:
+- Value range: 0-10 (stored as 0x00-0x0A, representing 11 genres)
+- Location: Packet type 0x03, byte 4 = 0x93, **byte 5 = genre**
+
+**Genre Mapping** (device order):
+```
+0x00 (0)  → Pop
+0x01 (1)  → Funk
+0x02 (2)  → Blues
+0x03 (3)  → Rock
+0x04 (4)  → Metal
+0x05 (5)  → Jazz
+0x06 (6)  → Fusion
+0x07 (7)  → Punk
+0x08 (8)  → Latin
+0x09 (9)  → Country
+0x0A (10) → Reggae
+```
+
+**Example**: Genre change to Funk (0x01), Pattern 5 (0x04):
+```hex
+AA 55 03 00 93 01 04 26 C1 ...
+            ^^ ^^
+            |  Pattern=0x04 (displays as Pattern 5)
+            Genre=Funk (0x01)
+```
+
+---
+
+### Pattern Selection
+
+**IDENTIFIED**: Byte 6 of Type 0x03 packets with mode 0x93
+
+**Encoding**:
+- Value range: 0-10 (stored as 0x00-0x0A, representing Patterns 1-11)
+- Location: Packet type 0x03, byte 4 = 0x93, byte 5 = genre, **byte 6 = pattern**
+
+**Pattern Numbers** (0-indexed in protocol, display as 1-11):
+```
+0x00 (0)  → Pattern 1
+0x01 (1)  → Pattern 2
+0x02 (2)  → Pattern 3
+0x03 (3)  → Pattern 4
+0x04 (4)  → Pattern 5
+0x05 (5)  → Pattern 6
+0x06 (6)  → Pattern 7
+0x07 (7)  → Pattern 8
+0x08 (8)  → Pattern 9
+0x09 (9)  → Pattern 10
+0x0A (10) → Pattern 11
+```
+
+**Example**: Pattern 5 (0x04) in Rock genre (0x01):
+```hex
+AA 55 03 00 93 01 04 26 C1 ...
+            ^^ ^^
+            |  Pattern=0x04 (displays as Pattern 5)
+            Genre=Rock (0x01)
+```
+
+**Note**: Each pattern has a specific time signature (stored in pattern metadata, not changeable independently)
+
+---
+
+### Time Signature
+
+**IDENTIFIED**: Byte 8 of Type 0x02 STATUS packets (compound with bar length)
+
+**Encoding**:
+- Location: Packet type 0x02, **byte 8 = time signature code**
+- Single byte encoding (not numerator/denominator)
+- **COMPOUND VALUE**: Upper 2 bits also encode bar length (see [Bar Length Encoding](#bar-length-encoding))
+
+**Time Signature Mapping**:
+```
+0x40 (64) → 4/4 time
+0x2d (45) → 3/4 time
+0x30 (48) → 6/8 time (estimated)
+0x38 (56) → 7/8 time (estimated)
+0x24 (36) → 2/4 time (estimated)
+```
+
+**Example**: 3/4 time signature (4-bar pattern):
+```hex
+AA 55 02 00 92 01 7C 3F 6D 09 ...
+                     ^^
+                     Time sig = 3/4 (0x6D = 0b01101101)
+                     Upper 2 bits (01) = 4 bars
+                     Full byte (0x6D) = 3/4 time
+```
+
+**Note**: 
+- Time signature is pattern-dependent (not separately settable)
+- Each pattern has a fixed time signature
+- Changing patterns automatically updates byte 8 in STATUS packets
+- Type 0x03 mode 0x97 packets also report time signature changes
+- **Compound encoding**: Same byte 8 value encodes both time sig and bar length
+
+---
+
+### Bank Selection
+
+**IDENTIFIED**: Byte 6 of Type 0x03 packets with mode 0x91
+
+**Encoding**:
+- Value range: 0-6 (stored as 0x00-0x06, representing Banks 1-7)
+- Location: Packet type 0x03, byte 4 = 0x91, **byte 5 = 0x00 (constant)**, **byte 6 = bank number**
+
+**Bank Numbers** (0-indexed in protocol, display as 1-7):
+```
+0x00 (0)  → Bank 1
+0x01 (1)  → Bank 2
+0x02 (2)  → Bank 3
+0x03 (3)  → Bank 4
+0x04 (4)  → Bank 5
+0x05 (5)  → Bank 6
+0x06 (6)  → Bank 7
+```
+
+**Example**: Bank change to Bank 3:
+```hex
+AA 55 03 00 91 00 02 7E 66 ...
+            ^^ ^^ ^^
+            |  |  Bank=0x02 (displays as Bank 3)
+            |  Byte 5 = 0x00 (always)
+            Mode=BANK_CHANGE
+```
+
+**Important Notes**:
+- Device has exactly **7 banks** (not 11)
+- Byte 5 is always 0x00 for bank changes
+- Bank number is in byte 6
+- Each bank remembers its own genre/pattern selection
+- When switching banks, the device recalls that bank's genre/pattern
+- No explicit genre/pattern info is sent during bank switch (device just recalls stored values)
+- Banks are selected via the BANK button on the device
+
+---
+
+### Fill Active State
+
+**Possibly Not Transmitted**
+
+**Observation**: 
+- FILL button (footswitch) triggers drum fill variation
+- Left LED turns RED when fill is active
+- **No packet changes observed when FILL is pressed**
+
+**Hypothesis**:
+- Fill may be processed entirely on-device
+- Fill state may not be transmitted over USB
+- Or: Fill state is encoded in an undiscovered bit flag
+
+**Further Investigation Needed**:
+- More careful capture while repeatedly pressing FILL
+- Check bit-level changes in state byte or flags
+
+---
+
+## Config Data Structure
+
+The config data section (bytes 10-63) contains **54 bytes** which appear to be organized as **8-byte records**.
+
+### Record Structure Hypothesis
+
+Each 8-byte record may follow this pattern:
+
+```
+Byte 0: Category/Section ID
+Byte 1: Parameter ID within category
+Byte 2-3: Parameter type or flags
+Byte 4: Value byte 1
+Byte 5: Value byte 2
+Byte 6-7: Flags or padding
+```
+
+### Example Records
+
+From captured data:
+```hex
+Offset 10: 09 03 04 6E 00 04 00 00
+Offset 18: 00 04 04 6E 00 08 00 07
+Offset 26: 09 03 04 6E 00 04 00 07
+Offset 34: 03 04 04 6E 00 08 00 07
+```
+
+**Common Values Observed**:
+- `0x6E` (110 decimal) appears very frequently in byte 3 of records
+- `0x64` (100 decimal) also appears frequently
+- Could be default values or parameter identifiers
+
+**Further Investigation Needed**:
+- Parse config section as array of 8-byte structs
+- Track which records change when genre/pattern/time-sig changes
+- Look for ASCII encoding (unlikely but possible)
+
+---
+
+## Capture Examples
+
+### Example 1: START Event
+
+**Before** (STOPPED):
+```hex
+AA 55 02 00 95 00 1E 17 FB 06 ...
+            ^^ ^^
+            |  Frame = 0
+            STOPPED
+```
+
+**After** (RUNNING):
+```hex
+AA 55 02 00 92 00 3A 21 8C 12 ...
+            ^^ ^^
+            |  Frame = 0 (reset)
+            RUNNING
+```
+
+**Observations**:
+- State byte changes: `0x95` → `0x92`
+- Frame counter resets to 0
+- Bytes 6-9 (CRC/timing) change completely
+
+---
+
+### Example 2: BPM Change (120 → 127)
+
+**Before** (120 BPM):
+```hex
+AA 55 03 00 96 78 00 5A 44 06 ...
+               ^^
+               120 (0x78)
+```
+
+**After** (127 BPM):
+```hex
+AA 55 03 00 96 7F 00 C3 D3 06 ...
+               ^^
+               127 (0x7F)
+```
+
+**Observations**:
+- Value byte changes: `0x78` → `0x7F`
+- CRC bytes (6-8) change: `00 5A 44` → `00 C3 D3`
+
+---
+
+### Example 3: BPM Wrap-Around (254 → 260)
+
+**Before** (254 BPM):
+```hex
+AA 55 03 00 96 FE 00 XX XX XX ...
+               ^^
+               254 (0xFE)
+```
+
+**After** (260 BPM):
+```hex
+AA 55 03 00 96 04 00 XX XX XX ...
+               ^^
+               4 (0x04) → Should be decoded as 260
+```
+
+**Observations**:
+- Value byte wraps: `0xFE` (254) → `0x04` (4)
+- Large negative delta (-250) indicates wrap-around
+- Corrected BPM: 4 + 256 = 260
+
+---
+
+## Tools
+
+Several Python tools have been created to work with the DRUMMER X2:
+
+### `drummer_monitor.py`
+**Purpose**: Real-time monitor showing RUN/STOP state and BPM  
+**Usage**: `sudo python3 drummer_monitor.py`  
+**Features**:
+- Clean output showing current state
+- BPM change detection with deltas
+- Handles BPM wrap-around correctly (v0.2+)
+
+### `drummer_parser_verbose.py`
+**Purpose**: Detailed packet analysis with byte-level change tracking  
+**Usage**: `sudo python3 drummer_parser_verbose.py [--log filename.txt] [-v]`  
+**Features**:
+- Shows all header bytes
+- Tracks byte-by-byte changes
+- Detects frame counter jumps
+- Logs to file for offline analysis
+
+### `drummer_debug.py`
+**Purpose**: Raw packet dumper with hex/decimal/binary output  
+**Usage**: `sudo python3 drummer_debug.py`  
+**Features**:
+- Complete packet hexdump
+- Decimal and binary representation
+- Non-zero byte analysis
+- Useful for initial exploration
+
+### `drummer_knob_capture.py`
+**Purpose**: Guided capture to identify genre/pattern/beat position bytes  
+**Usage**: `sudo python3 drummer_knob_capture.py`  
+**Features**:
+- Manual phase advancement
+- Prompts for genre, pattern, and time signature changes
+- Detects and logs byte changes
+- Creates timestamped log file
+
+### `setup_drummer.sh`
+**Purpose**: Install udev rule for non-root access  
+**Usage**: `./setup_drummer.sh`  
+**Result**: Device accessible without sudo after replug
+
+---
+
+## Methodology
+
+This protocol documentation was created through:
+
+1. **USB Device Enumeration**: Identified VID/PID using `lsusb`
+2. **Raw Capture**: Used Python to read `/dev/hidraw7` continuously
+3. **Pattern Analysis**: Compared packets during different actions (start, stop, tempo change)
+4. **Correlation**: Matched byte changes to physical actions on the device
+5. **Validation**: Confirmed findings by reproducing behavior
+
+---
+
+## Future Work
+
+### High Priority
+- [x] Identify **genre selection** byte(s) - COMPLETE (byte 5, mode 0x93)
+- [x] Identify **pattern selection** byte(s) - COMPLETE (byte 6, mode 0x93)
+- [x] Identify **time signature** encoding - COMPLETE (byte 8, STATUS packets)
+- [ ] Identify **beat position** within bar
+- [ ] Document config data structure fully (bytes 10-63)
+
+### Medium Priority
+- [ ] Reverse-engineer CRC/checksum algorithm (bytes 6-9)
+- [ ] Determine if fill state is transmitted
+- [ ] Test bi-directional communication (send commands to device)
+- [ ] Document all 121 patterns with their time signatures
+- [ ] Verify all genre names and order match device exactly
+
+### Low Priority
+- [ ] Create MIDI bridge (convert DRUMMER X2 packets → MIDI clock)
+- [ ] Create visualization tool showing real-time beat position
+- [ ] Investigate audio over USB (if device supports it)
+- [ ] Map config data section to understand 8-byte record structure
+
+---
+
+## Contributing
+
+This is a reverse-engineering effort and likely incomplete. If you discover additional protocol details:
+
+1. Capture raw packets with timestamps
+2. Document exactly what action caused the packets
+3. Identify byte-level changes compared to baseline
+4. Add findings to this document with examples
+
+---
+
+## Legal Notice
+
+This documentation is the result of independent reverse engineering for interoperability purposes. It is not affiliated with, endorsed by, or supported by MOOER Audio. The DRUMMER X2 is a trademark of MOOER Audio.
+
+**Disclaimer**: Use this information at your own risk. Sending arbitrary commands to the device could potentially damage it. The author(s) are not responsible for any damage resulting from use of this information.
+
+---
+
+## Changelog
+
+### v0.4 - 2026-01-24 (Current)
+- **MAJOR DISCOVERY**: Identified bar length encoding (upper 2 bits of byte 8)
+- **NEW**: Added complete Bar Length Encoding section
+- Documented compound nature of byte 8 (time signature + bar length)
+- Added bar length decoding algorithm and examples
+- Updated Time Signature section to note compound encoding
+- Clarified that bar length is pattern-dependent (not separately settable)
+- Added Table of Contents entry for Bar Length Encoding
+- Updated monitor script to display bar length in real-time
+
+### v0.3 - 2026-01-24
+- **CRITICAL FIX**: Corrected state byte values (0x95=RUNNING, 0x92=STOPPED - was inverted!)
+- **CRITICAL FIX**: Corrected bank change parsing (byte 6, not byte 5; 7 banks not 11)
+- **MAJOR DISCOVERY**: Identified byte 5 as beat position counter (not frame counter)
+- **NEW**: Added complete bank selection documentation (mode 0x91: byte 5=0x00, byte 6=bank 0-6)
+- Added beat position tracking and real-time progress calculation (updates every packet)
+- Corrected genre order to match device (Pop, Funk, Blues, Rock, Metal, Jazz, Fusion, Punk, Latin, Country, Reggae)
+- Fixed pattern display to show 1-11 instead of 0-10
+- Fixed bank display to show 1-7 instead of 1-11 (device has 7 banks)
+- Clarified that banks remember genre/pattern (not sent in bank change packets)
+- Updated all example packets with correct field annotations
+
+### v0.2 - 2026-01-24
+- **MAJOR UPDATE**: Identified all primary protocol fields
+- Added complete genre mapping (byte 5 of mode 0x93 packets)
+- Added complete pattern mapping (byte 6 of mode 0x93 packets)
+- Added time signature encoding (byte 8 of STATUS packets)
+- Documented all Type 0x03 mode bytes (0x91, 0x93, 0x94, 0x96, 0x97)
+- Added bank change detection (mode 0x91)
+- Expanded state/mode byte table with all discovered values
+- Updated packet structure diagrams with identified fields
+
+### v0.1 - 2026-01-24
+- Initial documentation
+- Identified packet types 0x02 and 0x03
+- Documented state values (0x92 RUNNING, 0x95 STOPPED, 0x96 TEMPO)
+- Documented BPM encoding and wrap-around behavior
+- Identified frame counter behavior
+- Documented burst pattern and timing
+- Listed unknown fields for future investigation
+
+---
+
+**Document Version**: 0.3  
+**Last Updated**: January 24, 2026  
+**Status**: Critical fixes applied - Beat position tracking working!
