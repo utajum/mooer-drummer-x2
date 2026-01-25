@@ -90,8 +90,267 @@ import Layout from "../layouts/Layout.astro";
             </svg>
             <span>DONATE</span>
           </a>
+          <button id="installBtn" class="btn-install" style="display: none;">
+            INSTALL AS APP
+          </button>
         </div>
       </div>
     </div>
-  </div></Layout
->
+
+    <div class="warning-banner">
+      This tool uses WebHID and Web MIDI APIs. Make sure your browser supports
+      them (Chrome, Edge, or Opera).
+    </div>
+
+    <!-- Status Cards -->
+    <div class="status-cards">
+      <!-- USB Device Card -->
+      <div class="status-card" id="usbCard">
+        <h2>USB Device</h2>
+        <div class="status-items-container">
+          <div class="status-item">
+            <div class="status-label">Status:</div>
+            <div class="status-value" id="statusText">Not connected</div>
+          </div>
+          <div class="status-item" id="deviceInfo" style="display: none;">
+            <div class="status-label">Device:</div>
+            <div class="status-value" id="deviceName">-</div>
+          </div>
+          <div class="status-item" id="firmwareInfo" style="display: none;">
+            <div class="status-label">Firmware:</div>
+            <div class="status-value" id="firmwareVersion">-</div>
+          </div>
+        </div>
+        <div class="card-buttons">
+          <button class="btn-primary" id="connectBtn">Connect</button>
+          <button class="btn-secondary" id="scanBtn">Scan</button>
+          <button class="btn-danger" id="disconnectBtn" disabled
+            >Disconnect</button
+          >
+        </div>
+      </div>
+
+      <!-- MIDI Output Card -->
+      <div class="status-card midi-card">
+        <h2>MIDI Output</h2>
+        <div class="status-items-container">
+          <div class="status-item">
+            <div class="status-label">Device:</div>
+            <div class="status-value midi-select-container">
+              <select id="midiOutputSelect">
+                <option value="">-- Select --</option>
+              </select>
+            </div>
+          </div>
+          <div class="status-item">
+            <div class="status-label">Status:</div>
+            <div class="status-value midi-disconnected" id="midiStatus">
+              Not Connected
+            </div>
+          </div>
+          <div class="status-item">
+            <div class="status-label">Sync:</div>
+            <div class="status-value" id="midiSyncStatus">Idle</div>
+          </div>
+          <div class="status-item">
+            <div class="status-label">BPM:</div>
+            <div class="status-value" id="midiBpm">-</div>
+          </div>
+        </div>
+        <div class="card-buttons">
+          <button class="btn-primary" id="midiConnectBtn">Connect</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panels">
+      <div class="panel">
+        <h2>Playback Status</h2>
+        <div class="data-item">
+          <div class="data-label">State:</div>
+          <div class="data-value" id="state">-</div>
+        </div>
+        <div class="data-item">
+          <div class="data-label">Running:</div>
+          <div class="data-value" id="running">-</div>
+        </div>
+        <div class="data-item">
+          <div class="data-label">BPM:</div>
+          <div class="data-value" id="bpm">-</div>
+        </div>
+        <div class="data-item" style="display: block;">
+          <div class="data-label">Beat Position:</div>
+          <div class="beat-display">
+            <span id="frame" class="beat-number">-</span>
+            <span class="beat-separator">/</span>
+            <span id="maxBeat" class="beat-max">-</span>
+          </div>
+          <div class="progress-container">
+            <div class="progress-bar-fill" id="progressBar" style="width: 0%;">
+            </div>
+            <span class="progress-percentage" id="progressPercent">0%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Pattern Info</h2>
+        <div class="data-item">
+          <div class="data-label">Genre:</div>
+          <div class="data-value" id="genre">-</div>
+        </div>
+        <div class="data-item">
+          <div class="data-label">Pattern:</div>
+          <div class="data-value" id="pattern">-</div>
+        </div>
+        <div class="data-item">
+          <div class="data-label">Time Signature:</div>
+          <div class="data-value" id="timeSig">-</div>
+        </div>
+        <div class="data-item">
+          <div class="data-label">Bar Length:</div>
+          <div class="data-value" id="barLength">-</div>
+        </div>
+        <div class="data-item">
+          <div class="data-label">Bank:</div>
+          <div class="data-value" id="bank">-</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Output Log -->
+    <div class="output">
+      <button class="btn-small output-clear-btn" id="clearLogBtn">Clear</button>
+      <div id="outputLog"></div>
+    </div>
+  </div>
+</Layout>
+
+<script>
+  // Import all modules
+  import {
+    initUISubscriptions,
+    addOutput,
+    clearOutput,
+  } from "../lib/uiHelpers";
+  import { initMIDI, restoreMIDIDevice } from "../lib/midiCommunication";
+  import { onMIDIOutputChange, toggleMIDIConnect } from "../lib/midiSync";
+  import {
+    requestDeviceList,
+    scanForDevices,
+    disconnectDevice,
+  } from "../lib/deviceCommunication";
+
+  // PWA Install handling
+  let deferredPrompt: BeforeInstallPromptEvent | null = null;
+
+  interface BeforeInstallPromptEvent extends Event {
+    prompt(): Promise<void>;
+    userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+  }
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredPrompt = e as BeforeInstallPromptEvent;
+    const installBtn = document.getElementById("installBtn");
+    if (installBtn) {
+      installBtn.style.display = "block";
+    }
+  });
+
+  // Initialize everything when DOM is ready
+  document.addEventListener("DOMContentLoaded", async () => {
+    // Initialize UI subscriptions first
+    initUISubscriptions();
+
+    // Bind button click handlers
+    const connectBtn = document.getElementById("connectBtn");
+    const scanBtn = document.getElementById("scanBtn");
+    const disconnectBtn = document.getElementById("disconnectBtn");
+    const midiConnectBtn = document.getElementById("midiConnectBtn");
+    const midiOutputSelect = document.getElementById("midiOutputSelect");
+    const clearLogBtn = document.getElementById("clearLogBtn");
+    const installBtn = document.getElementById("installBtn");
+
+    if (connectBtn) {
+      connectBtn.addEventListener("click", () => requestDeviceList());
+    }
+
+    if (scanBtn) {
+      scanBtn.addEventListener("click", () => scanForDevices());
+    }
+
+    if (disconnectBtn) {
+      disconnectBtn.addEventListener("click", () => disconnectDevice());
+    }
+
+    if (midiConnectBtn) {
+      midiConnectBtn.addEventListener("click", () => toggleMIDIConnect());
+    }
+
+    if (midiOutputSelect) {
+      midiOutputSelect.addEventListener("change", onMIDIOutputChange);
+    }
+
+    if (clearLogBtn) {
+      clearLogBtn.addEventListener("click", () => clearOutput());
+    }
+
+    if (installBtn) {
+      installBtn.addEventListener("click", async () => {
+        if (deferredPrompt) {
+          deferredPrompt.prompt();
+          const { outcome } = await deferredPrompt.userChoice;
+          console.log("Install prompt outcome:", outcome);
+          deferredPrompt = null;
+          installBtn.style.display = "none";
+        }
+      });
+    }
+
+    // Check WebHID support
+    if (!navigator.hid) {
+      addOutput("WebHID not supported in this browser", "ERROR");
+      if (connectBtn) (connectBtn as HTMLButtonElement).disabled = true;
+      if (scanBtn) (scanBtn as HTMLButtonElement).disabled = true;
+    } else {
+      addOutput('WebHID ready. Click "Connect" to begin.', "INFO");
+    }
+
+    // Check Web MIDI support
+    if (!navigator.requestMIDIAccess) {
+      addOutput("Web MIDI not supported in this browser", "ERROR");
+      if (midiOutputSelect)
+        (midiOutputSelect as HTMLSelectElement).disabled = true;
+    } else {
+      // Initialize MIDI
+      const midiReady = await initMIDI();
+      if (midiReady) {
+        addOutput("Web MIDI ready. Select a MIDI output device.", "INFO");
+
+        // Try to restore previously selected MIDI device
+        restoreMIDIDevice();
+      }
+    }
+  });
+
+  // Handle PWA installed event
+  window.addEventListener("appinstalled", () => {
+    console.log("PWA was installed");
+    deferredPrompt = null;
+    const installBtn = document.getElementById("installBtn");
+    if (installBtn) {
+      installBtn.style.display = "none";
+    }
+  });
+
+  // Pause animations when tab is hidden for performance
+  // This prevents CPU/GPU usage when user switches to another tab
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      document.body.classList.add("animations-paused");
+    } else {
+      document.body.classList.remove("animations-paused");
+    }
+  });
+</script>
