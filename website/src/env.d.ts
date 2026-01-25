@@ -14,11 +14,11 @@ interface HIDDevice {
   receiveFeatureReport(reportId: number): Promise<DataView>;
   addEventListener(
     type: "inputreport",
-    listener: (event: HIDInputReportEvent) => void,
+    listener: (event: HIDInputReportEvent) => void
   ): void;
   removeEventListener(
     type: "inputreport",
-    listener: (event: HIDInputReportEvent) => void,
+    listener: (event: HIDInputReportEvent) => void
   ): void;
 }
 
@@ -90,11 +90,11 @@ interface HID extends EventTarget {
   requestDevice(options?: HIDDeviceRequestOptions): Promise<HIDDevice[]>;
   addEventListener(
     type: "connect" | "disconnect",
-    listener: (event: HIDConnectionEvent) => void,
+    listener: (event: HIDConnectionEvent) => void
   ): void;
   removeEventListener(
     type: "connect" | "disconnect",
-    listener: (event: HIDConnectionEvent) => void,
+    listener: (event: HIDConnectionEvent) => void
   ): void;
 }
 

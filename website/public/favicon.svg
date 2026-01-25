@@ -1,52 +1,71 @@
 <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <!-- Neon glow filter -->
-    <filter id="neonGlow" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="1.5" result="blur"/>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="1.2" result="blur"/>
       <feMerge>
         <feMergeNode in="blur"/>
         <feMergeNode in="blur"/>
         <feMergeNode in="SourceGraphic"/>
       </feMerge>
     </filter>
-    
-    <!-- Gradient for drum body -->
-    <linearGradient id="drumGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="cableGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#00ffff"/>
-      <stop offset="50%" stop-color="#9d4edd"/>
       <stop offset="100%" stop-color="#ff00ff"/>
-    </linearGradient>
-    
-    <!-- Gradient for beat lines -->
-    <linearGradient id="beatGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#ff00ff"/>
-      <stop offset="100%" stop-color="#00ffff"/>
     </linearGradient>
   </defs>
   
-  <!-- Dark background circle -->
-  <circle cx="32" cy="32" r="30" fill="#0a0015" stroke="#9d4edd" stroke-width="1" opacity="0.9"/>
+  <!-- Background -->
+  <rect width="64" height="64" fill="#0a0015"/>
   
-  <!-- Drum body - top ellipse (head) -->
-  <ellipse cx="32" cy="18" rx="20" ry="7" fill="none" stroke="url(#drumGrad)" stroke-width="2.5" filter="url(#neonGlow)"/>
+  <!-- PEDAL (left side) - top-down view of foot pedal -->
+  <g filter="url(#glow)">
+    <!-- Pedal body outline -->
+    <rect x="4" y="18" width="20" height="30" rx="3" fill="none" stroke="#00ffff" stroke-width="2"/>
+    <!-- Footswitch button -->
+    <circle cx="14" cy="30" r="6" fill="none" stroke="#00ffff" stroke-width="1.5"/>
+    <circle cx="14" cy="30" r="3" fill="#00ffff" opacity="0.6"/>
+    <!-- LED indicator -->
+    <circle cx="14" cy="41" r="2" fill="#ff00ff"/>
+    <!-- Knob at top -->
+    <circle cx="14" cy="22" r="2.5" fill="none" stroke="#00ffff" stroke-width="1"/>
+  </g>
   
-  <!-- Drum body - sides -->
-  <path d="M12 18 L12 40 Q12 47 32 47 Q52 47 52 40 L52 18" fill="none" stroke="url(#drumGrad)" stroke-width="2.5" filter="url(#neonGlow)"/>
+  <!-- CABLE (connecting pedal to MIDI) -->
+  <path d="M24 33 C32 33, 36 38, 42 42" fill="none" stroke="url(#cableGrad)" stroke-width="3" stroke-linecap="round" filter="url(#glow)"/>
+  <!-- Data pulses on cable -->
+  <circle cx="29" cy="34" r="1.5" fill="#f9f002" filter="url(#glow)"/>
+  <circle cx="36" cy="38" r="1.2" fill="#f9f002" filter="url(#glow)" opacity="0.7"/>
   
-  <!-- Drum body - bottom ellipse -->
-  <ellipse cx="32" cy="40" rx="20" ry="7" fill="none" stroke="#9d4edd" stroke-width="1.5" opacity="0.5"/>
+  <!-- MIDI DIN 5-pin (right side) -->
+  <g filter="url(#glow)">
+    <!-- DIN connector outer ring -->
+    <circle cx="50" cy="40" r="11" fill="none" stroke="#ff00ff" stroke-width="2"/>
+    <!-- Inner circle -->
+    <circle cx="50" cy="40" r="7" fill="none" stroke="#ff00ff" stroke-width="1" opacity="0.5"/>
+    <!-- 5 pins in DIN pattern - positioned in bottom half like real DIN -->
+    <!-- Pin 1 - left middle -->
+    <circle cx="44" cy="42" r="1.8" fill="#00ffff"/>
+    <!-- Pin 4 - left bottom -->
+    <circle cx="46" cy="47" r="1.8" fill="#00ffff"/>
+    <!-- Pin 2 - center bottom (ground) -->
+    <circle cx="50" cy="49" r="1.8" fill="#f9f002"/>
+    <!-- Pin 5 - right bottom -->
+    <circle cx="54" cy="47" r="1.8" fill="#00ffff"/>
+    <!-- Pin 3 - right middle -->
+    <circle cx="56" cy="42" r="1.8" fill="#00ffff"/>
+    <!-- Center key notch at top -->
+    <rect x="48" y="30" width="4" height="4" fill="#0a0015"/>
+  </g>
   
-  <!-- Beat indicator lines (like a sequencer) -->
-  <line x1="20" y1="22" x2="20" y2="36" stroke="#00ffff" stroke-width="2" opacity="0.9" filter="url(#neonGlow)"/>
-  <line x1="28" y1="22" x2="28" y2="36" stroke="#ff00ff" stroke-width="2" opacity="0.9" filter="url(#neonGlow)"/>
-  <line x1="36" y1="22" x2="36" y2="36" stroke="#00ffff" stroke-width="2" opacity="0.9" filter="url(#neonGlow)"/>
-  <line x1="44" y1="22" x2="44" y2="36" stroke="#ff00ff" stroke-width="2" opacity="0.9" filter="url(#neonGlow)"/>
+  <!-- MIDI text label -->
+  <text x="32" y="12" text-anchor="middle" font-family="'Courier New', monospace" font-size="10" font-weight="bold" fill="#ff00ff" filter="url(#glow)">MIDI</text>
   
-  <!-- USB connector hint at bottom -->
-  <rect x="27" y="50" width="10" height="6" rx="1" fill="none" stroke="#00ffff" stroke-width="1.5" filter="url(#neonGlow)"/>
-  <line x1="30" y1="52" x2="30" y2="54" stroke="#00ffff" stroke-width="1"/>
-  <line x1="34" y1="52" x2="34" y2="54" stroke="#00ffff" stroke-width="1"/>
+  <!-- Arrow indicator showing direction -->
+  <path d="M28 20 L34 20 L32 17 M34 20 L32 23" fill="none" stroke="#f9f002" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/>
   
-  <!-- MIDI wave indicator -->
-  <path d="M24 58 Q28 55 32 58 Q36 61 40 58" fill="none" stroke="#ff00ff" stroke-width="1.5" stroke-linecap="round" filter="url(#neonGlow)"/>
+  <!-- Corner accents -->
+  <path d="M2 6 L2 2 L6 2" fill="none" stroke="#9d4edd" stroke-width="1.5"/>
+  <path d="M58 2 L62 2 L62 6" fill="none" stroke="#9d4edd" stroke-width="1.5"/>
+  <path d="M2 58 L2 62 L6 62" fill="none" stroke="#9d4edd" stroke-width="1.5"/>
+  <path d="M58 62 L62 62 L62 58" fill="none" stroke="#9d4edd" stroke-width="1.5"/>
 </svg>

@@ -27,7 +27,7 @@ export async function requestDeviceList(): Promise<void> {
       // Multiple permitted devices, let user pick
       addOutput(
         `Found ${devices.length} permitted devices. Opening device picker...`,
-        "INFO",
+        "INFO"
       );
       await scanForDevices();
     }
@@ -66,7 +66,7 @@ export async function scanForDevices(): Promise<void> {
  * Connect to a specific HID device
  */
 export async function connectToDevice(
-  selectedDevice: HIDDevice,
+  selectedDevice: HIDDevice
 ): Promise<void> {
   try {
     deviceStore.getState().setDevice(selectedDevice);
@@ -75,7 +75,7 @@ export async function connectToDevice(
 
     addOutput(
       `Connecting to ${selectedDevice.productName || "Unknown Device"} (${vendorId}:${productId})...`,
-      "INFO",
+      "INFO"
     );
 
     // Mark as initializing - don't trigger state change callbacks yet
@@ -120,7 +120,7 @@ export async function connectToDevice(
       ) {
         addOutput(
           "Drummer already running - initiating MIDI sync",
-          "MIDI_INFO",
+          "MIDI_INFO"
         );
         syncDrummerToMIDI();
       }

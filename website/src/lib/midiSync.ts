@@ -99,7 +99,7 @@ export function startMIDIClock(bpm: number): void {
   const ticksPerSec = (bpm * PPQ) / 60;
   addOutput(
     `MIDI Clock started at ${bpm} BPM (${ticksPerSec.toFixed(1)} ticks/sec)`,
-    "MIDI_INFO",
+    "MIDI_INFO"
   );
 }
 
@@ -261,7 +261,7 @@ export function onMIDIOutputChange(event: Event): void {
     if (deviceState.currentState === "RUNNING" && deviceState.currentBpm) {
       addOutput(
         `Drummer already running at ${deviceState.currentBpm} BPM - starting sync`,
-        "MIDI_INFO",
+        "MIDI_INFO"
       );
       sendMIDISongPosition(0);
       sendMIDIStart();
@@ -295,7 +295,7 @@ export function disconnectMIDIOutput(): void {
 
   // Reset dropdown
   const select = document.getElementById(
-    "midiOutputSelect",
+    "midiOutputSelect"
   ) as HTMLSelectElement | null;
   if (select) {
     select.value = "";
@@ -319,7 +319,7 @@ export function disconnectMIDIOutput(): void {
  */
 export function toggleMIDIConnect(): void {
   const select = document.getElementById(
-    "midiOutputSelect",
+    "midiOutputSelect"
   ) as HTMLSelectElement | null;
   const connectBtn = document.getElementById("midiConnectBtn");
   const state = getMidiState();
@@ -353,7 +353,7 @@ export function toggleMIDIConnect(): void {
   if (deviceState.currentState === "RUNNING" && deviceState.currentBpm) {
     addOutput(
       `Drummer already running at ${deviceState.currentBpm} BPM - starting sync`,
-      "MIDI_INFO",
+      "MIDI_INFO"
     );
     sendMIDISongPosition(0);
     sendMIDIStart();

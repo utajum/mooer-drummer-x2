@@ -99,7 +99,7 @@ export function getMIDIOutputs(): Array<{
  */
 export function updateMIDIOutputList(): void {
   const select = document.getElementById(
-    "midiOutputSelect",
+    "midiOutputSelect"
   ) as HTMLSelectElement | null;
   if (!select) return;
 
@@ -238,7 +238,7 @@ export function restoreMIDIDevice(): void {
 
       // Update button state
       const select = document.getElementById(
-        "midiOutputSelect",
+        "midiOutputSelect"
       ) as HTMLSelectElement | null;
       const connectBtn = document.getElementById("midiConnectBtn");
 
@@ -253,7 +253,7 @@ export function restoreMIDIDevice(): void {
       localStorage.removeItem("midiOutputDeviceName");
       addOutput(
         `Previously used MIDI device not available: ${savedDeviceName}`,
-        "MIDI_WARN",
+        "MIDI_WARN"
       );
     }
   }

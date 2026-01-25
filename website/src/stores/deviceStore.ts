@@ -48,7 +48,7 @@ export interface DeviceStoreActions {
     genreNum: number,
     genre: string,
     pattern: number,
-    timeSig: string,
+    timeSig: string
   ) => void;
   setBarLength: (barLength: number) => void;
   setBank: (bank: number) => void;
@@ -104,7 +104,7 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       currentGenreNum,
       currentGenre,
       currentPattern,
-      currentTimeSig,
+      currentTimeSig
     ) =>
       set({
         currentGenreNum,
@@ -119,7 +119,7 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
     setBank: (currentBank) => set({ currentBank }),
 
     reset: () => set(initialState),
-  }),
+  })
 );
 
 // Export getState and subscribe for direct access

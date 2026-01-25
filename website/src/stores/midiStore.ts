@@ -33,7 +33,7 @@ export interface MIDIStoreActions {
   setSelectedOutput: (
     output: MIDIOutput | null,
     id: string | null,
-    name: string | null,
+    name: string | null
   ) => void;
 
   // Connection state
@@ -82,7 +82,7 @@ export const midiStore = createStore<MIDIStoreState & MIDIStoreActions>(
     setClockRunning: (clockRunning) => set({ clockRunning }),
 
     reset: () => set(initialState),
-  }),
+  })
 );
 
 // Export getState and subscribe for direct access

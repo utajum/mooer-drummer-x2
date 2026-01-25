@@ -19,7 +19,7 @@ self.addEventListener("install", (event) => {
       .then(() => {
         // Force the waiting service worker to become active
         return self.skipWaiting();
-      }),
+      })
   );
 });
 
@@ -35,13 +35,13 @@ self.addEventListener("activate", (event) => {
             .map((cacheName) => {
               console.log("[SW] Deleting old cache:", cacheName);
               return caches.delete(cacheName);
-            }),
+            })
         );
       })
       .then(() => {
         // Take control of all pages immediately
         return self.clients.claim();
-      }),
+      })
   );
 });
 
@@ -96,7 +96,7 @@ self.addEventListener("fetch", (event) => {
             statusText: "Service Unavailable",
           });
         });
-    }),
+    })
   );
 });
 

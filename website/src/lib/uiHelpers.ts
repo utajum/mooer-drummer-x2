@@ -29,7 +29,7 @@ type OutputType =
 export function addOutput(
   message: string,
   type: OutputType = "INFO",
-  packet?: Uint8Array | null,
+  packet?: Uint8Array | null
 ): void {
   const log = document.getElementById("outputLog");
   if (!log) return;
@@ -73,7 +73,7 @@ export function clearOutput(): void {
  * Update USB device status display
  */
 export function updateStatus(
-  status: "connected" | "error" | "not connected",
+  status: "connected" | "error" | "not connected"
 ): void {
   const statusText = document.getElementById("statusText");
   if (!statusText) return;

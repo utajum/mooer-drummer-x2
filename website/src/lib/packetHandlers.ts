@@ -199,7 +199,7 @@ function handleSettingsPacket(packet: Uint8Array): void {
       deviceStore.getState().setGenrePattern(genreNum, genre, pattern, timeSig);
       addOutput(
         `Genre/Pattern changed: ${genre} / Pattern ${pattern + 1}`,
-        "SETTINGS_CHANGE",
+        "SETTINGS_CHANGE"
       );
     }
   }

@@ -20,6 +20,15 @@
     "prettier": "3.8.1",
     "typescript": "5.9.3"
   },
+  "author": {
+    "name": "utajum",
+    "url": "https://github.com/utajum"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/utajum/mooer-drummer-x2"
+  },
+  "license": "MIT",
   "keywords": [
     "mooer",
     "drummer-x2",

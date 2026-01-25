@@ -11,6 +11,8 @@ const {
 
 const siteUrl = "https://drummer-x2.elevatech.xyz";
 const ogImage = `${siteUrl}/og-image.png`;
+
+import PostHog from "../components/posthog.astro";
 ---
 
 <!doctype html>
@@ -251,6 +253,8 @@ const ogImage = `${siteUrl}/og-image.png`;
     <style is:global>
       @import "../styles/global.css";
     </style>
+
+    <PostHog />
   </head>
   <body>
     <slot />
