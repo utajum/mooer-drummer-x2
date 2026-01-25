@@ -11,6 +11,7 @@
     "astro": "astro"
   },
   "dependencies": {
+    "@astrojs/netlify": "6.6.4",
     "astro": "5.16.15",
     "zustand": "5.0.10"
   },

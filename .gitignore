@@ -8,3 +8,5 @@ website/.env
 website/.env.local
 website/.env.*.local
 website/yarn.lock
+# Local Netlify folder
+website/.netlify

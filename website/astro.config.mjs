@@ -2,11 +2,14 @@
 import { defineConfig } from "astro/config";
 import sitemap from "@astrojs/sitemap";
 
+import netlify from "@astrojs/netlify";
+
 // https://astro.build/config
 export default defineConfig({
   site: "https://drummer-x2.elevatech.xyz",
   output: "static",
   integrations: [sitemap()],
+
   vite: {
     build: {
       // Ensure service worker is not hashed
@@ -17,4 +20,6 @@ export default defineConfig({
       },
     },
   },
+
+  adapter: netlify(),
 });
