@@ -185,12 +185,12 @@ function handleSettingsPacket(packet: Uint8Array): void {
   const mode = packet[4];
 
   // Mode 0x96: BPM change
+  // BPM is encoded as 16-bit little-endian: byte5=low, byte6=high
   if (mode === STATE_BPM_CHANGE) {
-    let bpm = packet[5];
-    // Handle BPM wrap-around (260 BPM = 0x04 when wrapped)
-    if (bpm < 40) {
-      bpm += 256;
-    }
+    const bpmLo = packet[5];
+    const bpmHi = packet[6];
+    const bpm = bpmLo + (bpmHi * 256);
+    
     if (bpm !== state.currentBpm) {
       const oldBpm = state.currentBpm;
       deviceStore.getState().setBpm(bpm);

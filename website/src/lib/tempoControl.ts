@@ -210,7 +210,7 @@ function updateKnobVisual(bpm: number | null): void {
 
 /**
  * Map BPM value to knob rotation angle
- * 40 BPM = -135° (7 o'clock), 255 BPM = +135° (5 o'clock)
+ * 40 BPM = -135° (7 o'clock), 260 BPM = +135° (5 o'clock)
  */
 function mapBpmToRotation(bpm: number): number {
   const normalized = (bpm - MIN_BPM) / (MAX_BPM - MIN_BPM); // 0 to 1

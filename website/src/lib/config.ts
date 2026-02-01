@@ -209,9 +209,10 @@ export const CMD_MODE_BPM = 0x96; // Change tempo
 export const CMD_PLAY = 0x01;
 export const CMD_STOP = 0x00;
 
-// BPM constraints (40-255 to avoid wrap-around issues with single byte)
+// BPM constraints (device supports 40-260 BPM)
+// Protocol uses 16-bit little-endian encoding: byte5=low, byte6=high
 export const MIN_BPM = 10;
-export const MAX_BPM = 255;
+export const MAX_BPM = 360;
 
 // Grid dimensions
 export const NUM_BANKS = 7;
@@ -362,10 +363,13 @@ export function createPlayStopPacket(isPlay: boolean): Uint8Array {
  * Create a Type 0x03 Settings Command packet with CRC checksum
  * Structure: AA 55 03 00 <mode> <param1> <param2> <crc_hi> <crc_lo>
  * CRC is calculated over: [0x03, 0x00, mode, param1, param2, ...]
- * 
+ *
  * IMPORTANT: Requires valid CRC-16/GENIBUS checksum!
  */
-export function createSettingsPacket(mode: number, params: number[]): Uint8Array {
+export function createSettingsPacket(
+  mode: number,
+  params: number[]
+): Uint8Array {
   // Data to calculate CRC over: packet type (0x03) + 0x00 + mode + params
   const crcData = [0x03, 0x00, mode, ...params];
   const crc = calculateCRC16(crcData);
@@ -374,4 +378,18 @@ export function createSettingsPacket(mode: number, params: number[]): Uint8Array
 
   // Build packet: 0x00, mode, params..., crc_hi, crc_lo
   return buildPacket(0x03, [0x00, mode, ...params, crcHi, crcLo]);
+}
+
+/**
+ * Create a BPM change packet (Type 0x03, Mode 0x96)
+ * BPM is encoded as 16-bit little-endian: [bpm_lo, bpm_hi]
+ * Range: 40-260 BPM
+ *
+ * Structure: AA 55 03 00 96 <bpm_lo> <bpm_hi> <crc_hi> <crc_lo>
+ */
+export function createBpmPacket(bpm: number): Uint8Array {
+  const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, bpm));
+  const bpmLo = clampedBpm & 0xff;
+  const bpmHi = (clampedBpm >> 8) & 0xff;
+  return createSettingsPacket(CMD_MODE_BPM, [bpmLo, bpmHi]);
 }

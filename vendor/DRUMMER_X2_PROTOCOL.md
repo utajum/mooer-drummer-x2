@@ -1,8 +1,8 @@
 # MOOER DRUMMER X2 - USB HID Protocol Documentation
 
-**Version**: 0.8  
+**Version**: 0.9  
 **Date**: February 1, 2026  
-**Status**: Reverse-engineered protocol (unofficial) - CRC algorithm solved!
+**Status**: Reverse-engineered protocol (unofficial) - BPM 16-bit encoding confirmed!
 
 ---
 
@@ -434,59 +434,88 @@ AA 55 03 00 93 02 05 26 C1 09 05 04 04 6E 00 04 00 00 00 04 ...
 
 ## BPM Encoding
 
-### Range and Wrapping
+### Range and Encoding
 
-The DRUMMER X2 supports BPM from **40 to 260** (per manual), but the value is stored in a **single byte** (0-255). This causes a **wrap-around** for BPM values above 255.
+The DRUMMER X2 supports BPM from **40 to 260** (per manual). The BPM value is encoded as a **16-bit little-endian** integer in the protocol:
+
+- **Byte 5**: BPM low byte (bits 0-7)
+- **Byte 6**: BPM high byte (bits 8-15)
+- **Formula**: `BPM = byte5 + (byte6 * 256)`
 
 ### Encoding Details
 
-| BPM Value | Raw Byte Value | Notes                              |
-|-----------|----------------|------------------------------------|
-| 40        | `0x28` (40)    | Minimum BPM                        |
-| 120       | `0x78` (120)   | Common tempo                       |
-| 254       | `0xFE` (254)   | Last value before wrap             |
-| 255       | `0xFF` (255)   | Wraps to...                        |
-| 256       | `0x00` (0)     | Wrapped value (invalid as BPM)     |
-| 257       | `0x01` (1)     | Wrapped value (invalid as BPM)     |
-| 260       | `0x04` (4)     | Maximum BPM (wrapped)              |
+| BPM Value | Byte 5 (Low) | Byte 6 (High) | Hex Encoding | Notes           |
+|-----------|--------------|---------------|--------------|-----------------|
+| 40        | `0x28` (40)  | `0x00` (0)    | `28 00`      | Minimum BPM     |
+| 120       | `0x78` (120) | `0x00` (0)    | `78 00`      | Common tempo    |
+| 200       | `0xC8` (200) | `0x00` (0)    | `C8 00`      | Fast tempo      |
+| 255       | `0xFF` (255) | `0x00` (0)    | `FF 00`      | Last single-byte value |
+| 256       | `0x00` (0)   | `0x01` (1)    | `00 01`      | First 16-bit value |
+| 260       | `0x04` (4)   | `0x01` (1)    | `04 01`      | Maximum BPM     |
 
 ### Decoding Algorithm
 
-To correctly decode BPM values > 255:
-
 ```python
-def decode_bpm(raw_value, previous_bpm=None):
+def decode_bpm(byte5, byte6):
     """
-    Decode BPM value handling wrap-around for values > 255
+    Decode BPM from 16-bit little-endian encoding
     
     Args:
-        raw_value: Raw byte value from packet (0-255)
-        previous_bpm: Previously decoded BPM value (optional)
+        byte5: Low byte of BPM (packet byte 5)
+        byte6: High byte of BPM (packet byte 6)
     
     Returns:
-        Decoded BPM value (40-260)
+        BPM value (40-260)
     """
-    bpm = raw_value
+    return byte5 + (byte6 * 256)
+```
+
+### Encoding Algorithm (for sending commands)
+
+```python
+def encode_bpm(bpm):
+    """
+    Encode BPM as 16-bit little-endian for sending to device
     
-    # Detect wrap-around: if new value < 40 and previous > 200
-    if previous_bpm is not None and bpm < 40 and previous_bpm > 200:
-        bpm += 256  # Unwrap
+    Args:
+        bpm: BPM value (40-260)
     
-    return bpm
+    Returns:
+        Tuple of (low_byte, high_byte)
+    """
+    clamped = max(40, min(260, bpm))
+    return (clamped & 0xFF, (clamped >> 8) & 0xFF)
 ```
 
-### Wrap-Around Detection
+### TypeScript Implementation
 
-The wrap-around can be detected by observing a **large negative delta**:
+```typescript
+// Encode BPM for sending
+const bpmLo = bpm & 0xFF;
+const bpmHi = (bpm >> 8) & 0xFF;
+// CRC data: [0x03, 0x00, 0x96, bpmLo, bpmHi]
 
+// Decode BPM from received packet
+const bpm = packet[5] + (packet[6] * 256);
 ```
-Previous BPM: 254  (0xFE)
-New raw byte: 4    (0x04)
-Delta:        -250 ← Large negative jump indicates wrap
-Corrected:    4 + 256 = 260
+
+### CRC Calculation for BPM Commands
+
+BPM change packets require CRC-16/GENIBUS checksum calculated over: `[0x03, 0x00, 0x96, bpm_lo, bpm_hi]`
+
+**Example - BPM 260:**
+```
+BPM: 260 = 0x104
+Low byte: 0x04
+High byte: 0x01
+CRC input: 03 00 96 04 01
+CRC result: 07 51
+Full packet: AA 55 03 00 96 04 01 07 51 00 00 ... (64 bytes)
 ```
 
-**Threshold**: Delta < -200 is a reliable indicator of wrap-around (since legitimate BPM changes are gradual).
+### Historical Note
+
+Previous documentation incorrectly described BPM as single-byte with wrap-around. Analysis of MOOER Studio USB captures (February 2026) confirmed the 16-bit little-endian encoding.
 
 ---
 
@@ -862,13 +891,19 @@ time_sig = get_time_signature(6, 10)  # Returns "7/8"
 
 ---
 
-### Bank Selection
+### Bank/Slot Selection
 
-**IDENTIFIED**: Byte 6 of Type 0x03 packets with mode 0x91
+**CORRECTED (v0.9)**: Bank and slot are both in the same packet!
 
 **Encoding**:
-- Value range: 0-6 (stored as 0x00-0x06, representing Banks 1-7)
-- Location: Packet type 0x03, byte 4 = 0x91, **byte 5 = 0x00 (constant)**, **byte 6 = bank number**
+- Location: Packet type 0x03, mode byte = 0x91
+- **Byte 5**: Bank number (0-6, representing Banks 1-7)
+- **Byte 6**: Slot number (0-6, representing Slots 1-7)
+
+**Packet Structure**:
+```
+AA 55 03 00 91 <bank> <slot> <crc_hi> <crc_lo> 00 00 ... (64 bytes)
+```
 
 **Bank Numbers** (0-indexed in protocol, display as 1-7):
 ```
@@ -881,23 +916,75 @@ time_sig = get_time_signature(6, 10)  # Returns "7/8"
 0x06 (6)  → Bank 7
 ```
 
-**Example**: Bank change to Bank 3:
+**Slot Numbers** (0-indexed in protocol, display as 1-7):
+```
+0x00 (0)  → Slot 1
+0x01 (1)  → Slot 2
+0x02 (2)  → Slot 3
+0x03 (3)  → Slot 4
+0x04 (4)  → Slot 5
+0x05 (5)  → Slot 6
+0x06 (6)  → Slot 7
+```
+
+**Example**: Change to Bank 5, Slot 2:
 ```hex
-AA 55 03 00 91 00 02 7E 66 ...
-            ^^ ^^ ^^
-            |  |  Bank=0x02 (displays as Bank 3)
-            |  Byte 5 = 0x00 (always)
-            Mode=BANK_CHANGE
+AA 55 03 00 91 04 01 82 C1 00 00 ...
+            ^^ ^^ ^^ ^^^^^
+            |  |  |  CRC=0x82C1
+            |  |  Slot=0x01 (displays as Slot 2)
+            |  Bank=0x04 (displays as Bank 5)
+            Mode=BANK_CHANGE (0x91)
+```
+
+**CRC Calculation**:
+```python
+# CRC input: [0x03, 0x00, 0x91, bank, slot]
+crc = crc16_genibus([0x03, 0x00, 0x91, 0x04, 0x01])  # = 0x82C1
 ```
 
 **Important Notes**:
-- Device has exactly **7 banks** (not 11)
-- Byte 5 is always 0x00 for bank changes
-- Bank number is in byte 6
-- Each bank remembers its own genre/pattern selection
-- When switching banks, the device recalls that bank's genre/pattern
-- No explicit genre/pattern info is sent during bank switch (device just recalls stored values)
-- Banks are selected via the BANK button on the device
+- Device has exactly **7 banks** and **7 slots** (49 total presets)
+- Both bank AND slot are sent in the same packet
+- Each slot remembers its own genre/pattern selection
+- When switching slots, the device recalls that slot's genre/pattern
+- No explicit genre/pattern info is sent during slot switch (device just recalls stored values)
+
+---
+
+### Slot Change Modes (Immediate vs Graceful)
+
+**IMPORTANT**: There is **NO protocol-level difference** between immediate and graceful slot changes!
+
+Both modes use the exact same packet structure:
+```
+AA 55 03 00 91 <bank> <slot> <crc_hi> <crc_lo>
+```
+
+The difference between "immediate" and "graceful/wait" slot change is implemented at the **application level** by the MOOER Studio software:
+
+| Mode | Behavior | Implementation |
+|------|----------|----------------|
+| **Immediate** | Slot changes instantly | Send packet immediately |
+| **Graceful/Wait** | Slot changes at next bar boundary | Wait for bar end, then send packet |
+
+**Implementation for Graceful Slot Change**:
+
+1. Monitor beat position packets (Type 0x02, byte 5)
+2. Detect bar boundary (beat position wraps from high to low)
+3. Send bank/slot change packet at the boundary
+
+```typescript
+// Example: Wait for bar boundary, then change slot
+async function changeSlotGraceful(bank: number, slot: number): Promise<void> {
+  // Wait for beat position to wrap (bar boundary)
+  await waitForBarBoundary();
+  // Send the standard bank/slot change packet
+  await sendBankSlotChange(bank, slot);
+}
+```
+
+**Note**: The device does NOT support a "queue next slot" command. The timing must be handled by the host application.
 
 ---
 
@@ -1119,7 +1206,22 @@ This documentation is the result of independent reverse engineering for interope
 
 ## Changelog
 
-### v0.8 - 2026-02-01 (Current)
+### v0.9 - 2026-02-01 (Current)
+- **MAJOR DISCOVERY**: BPM is 16-bit little-endian, NOT single byte with wrap-around!
+  - Byte 5 = BPM low byte, Byte 6 = BPM high byte
+  - Formula: `BPM = byte5 + (byte6 * 256)`
+  - Range: 40-260 BPM (0x28 to 0x0104)
+- **CORRECTED**: Bank/Slot change packet structure
+  - Byte 5 = Bank (0-6), Byte 6 = Slot (0-6)
+  - Both sent in same packet (not separate as previously documented)
+- **DOCUMENTED**: Slot change modes (immediate vs graceful)
+  - No protocol-level difference - both use same packet
+  - "Graceful" mode is application-level timing (wait for bar boundary)
+- Updated BPM Encoding section with correct 16-bit encoding
+- Added CRC examples for BPM change packets
+- Removed obsolete wrap-around documentation
+
+### v0.8 - 2026-02-01
 - **MAJOR DISCOVERY**: Reverse-engineered CRC-16 checksum algorithm!
 - **Algorithm**: CRC-16/GENIBUS (poly=0x1021, init=0x0000, xor_out=0xFFFF)
 - CRC is calculated over: `[0x03, 0x00, mode, param1, param2, ...]`
@@ -1208,6 +1310,6 @@ This documentation is the result of independent reverse engineering for interope
 
 ---
 
-**Document Version**: 0.7  
-**Last Updated**: January 24, 2026  
-**Status**: Time signature lookup table implemented - all 121 patterns mapped!
+**Document Version**: 0.9  
+**Last Updated**: February 1, 2026  
+**Status**: BPM 16-bit encoding confirmed, slot change modes documented!

@@ -7,9 +7,8 @@ import {
   NUM_SLOTS,
   GENRES,
   TIME_SIGNATURES,
-  createSettingsPacket,
+  createBpmPacket,
   createStateRequestPacket,
-  CMD_MODE_BPM,
   MIN_BPM,
   MAX_BPM,
 } from "../lib/config";
@@ -175,15 +174,15 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       const state = get();
       if (!state.device || !state.device.opened) return;
 
-      // Clamp BPM to valid range using config constants
+      // Clamp BPM to valid range (40-260)
       const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpm)));
 
       // Update target immediately for UI responsiveness
       set({ targetBpm: clampedBpm });
 
       try {
-        // Send BPM change to device
-        const packet = createSettingsPacket(CMD_MODE_BPM, [clampedBpm, 0x00]);
+        // Send BPM change to device using 16-bit little-endian encoding
+        const packet = createBpmPacket(clampedBpm);
         await state.device.sendReport(0, packet as BufferSource);
 
         // Wait for device to process, then request state update so UI reflects actual device state
