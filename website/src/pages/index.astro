@@ -240,33 +240,45 @@ import Layout from "../layouts/Layout.astro";
         </div>
       </div>
 
-      <div class="panel">
-        <h2>Active Slot</h2>
-        <div class="data-item">
-          <div class="data-label">Bank:</div>
-          <div class="data-value" id="bank">-</div>
-        </div>
-        <div class="data-item">
-          <div class="data-label">Slot:</div>
-          <div class="data-value" id="slot">-</div>
-        </div>
-        <div class="data-item">
-          <div class="data-label">Genre:</div>
-          <div class="data-value" id="genre">-</div>
-        </div>
-        <div class="data-item">
-          <div class="data-label">Pattern:</div>
-          <div class="data-value" id="pattern">-</div>
-        </div>
-        <div class="data-item">
-          <div class="data-label">Time Sig:</div>
-          <div class="data-value" id="timeSig">-</div>
-        </div>
-        <div class="data-item">
-          <div class="data-label">Bar Length:</div>
-          <div class="data-value" id="barLength">-</div>
-        </div>
-      </div>
+       <div class="panel">
+         <h2>Active Slot</h2>
+         <div class="data-item">
+           <div class="data-label">Bank:</div>
+           <div class="data-value" id="bank">-</div>
+         </div>
+         <div class="data-item">
+           <div class="data-label">Slot:</div>
+           <div class="data-value" id="slot">-</div>
+         </div>
+         <div class="data-item">
+           <div class="data-label">Genre:</div>
+           <div class="data-value" id="genre">-</div>
+         </div>
+         <div class="data-item">
+           <div class="data-label">Pattern:</div>
+           <div class="data-value" id="pattern">-</div>
+         </div>
+         <div class="data-item">
+           <div class="data-label">Time Sig:</div>
+           <div class="data-value" id="timeSig">-</div>
+         </div>
+         <div class="data-item">
+           <div class="data-label">Bar Length:</div>
+           <div class="data-value" id="barLength">-</div>
+         </div>
+       </div>
+
+       <div class="panel">
+         <h2>Settings</h2>
+         <div class="data-item">
+           <div class="data-label">Tempo Mode:</div>
+           <div class="data-value" id="tempoModeDisplay">-</div>
+         </div>
+         <div class="card-buttons" style="margin-top: 15px;">
+           <button id="tempoModeToggleBtn" class="btn-primary" disabled>Toggle Mode</button>
+           <button id="saveSlotBtn" class="btn-primary" disabled>Save Slot</button>
+         </div>
+       </div>
     </div>
 
     <!-- Transport Control Panel - Song Grid -->
@@ -308,6 +320,10 @@ import Layout from "../layouts/Layout.astro";
     initTempoControl,
     subscribeTempoControl,
   } from "../lib/tempoControl";
+  import {
+    initTempoModeControl,
+    subscribeTempoModeControl,
+  } from "../lib/tempoModeControl";
 
   // PWA Install handling
   let deferredPrompt: BeforeInstallPromptEvent | null = null;
@@ -326,18 +342,22 @@ import Layout from "../layouts/Layout.astro";
     }
   });
 
-  // Initialize everything when DOM is ready
-  document.addEventListener("DOMContentLoaded", async () => {
-    // Initialize UI subscriptions first
-    initUISubscriptions();
+   // Initialize everything when DOM is ready
+   document.addEventListener("DOMContentLoaded", async () => {
+     // Initialize UI subscriptions first
+     initUISubscriptions();
 
-    // Initialize transport panel
-    initTransportPanel();
-    subscribeTransportPanel();
+     // Initialize transport panel
+     initTransportPanel();
+     subscribeTransportPanel();
 
-    // Initialize tempo control
-    initTempoControl();
-    subscribeTempoControl();
+     // Initialize tempo control
+     initTempoControl();
+     subscribeTempoControl();
+
+     // Initialize tempo mode control
+     initTempoModeControl();
+     subscribeTempoModeControl();
 
     // Bind button click handlers
     const connectBtn = document.getElementById("connectBtn");
