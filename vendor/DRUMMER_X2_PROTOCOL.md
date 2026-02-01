@@ -436,22 +436,31 @@ AA 55 03 00 93 02 05 26 C1 09 05 04 04 6E 00 04 00 00 00 04 ...
 
 ### Range and Encoding
 
-The DRUMMER X2 supports BPM from **40 to 260** (per manual). The BPM value is encoded as a **16-bit little-endian** integer in the protocol:
+The BPM value is encoded as a **16-bit little-endian** integer in the protocol:
 
 - **Byte 5**: BPM low byte (bits 0-7)
 - **Byte 6**: BPM high byte (bits 8-15)
 - **Formula**: `BPM = byte5 + (byte6 * 256)`
 
+**BPM Range:**
+- **Official (per manual)**: 40-260 BPM
+- **MOOER Studio app**: 40-260 BPM
+- **Actual device capability**: **10-360+ BPM** (tested and working!)
+
+The device accepts BPM values far beyond what the official MOOER Studio application allows. This extended range is not documented in the manual but works reliably via USB HID commands.
+
 ### Encoding Details
 
 | BPM Value | Byte 5 (Low) | Byte 6 (High) | Hex Encoding | Notes           |
 |-----------|--------------|---------------|--------------|-----------------|
-| 40        | `0x28` (40)  | `0x00` (0)    | `28 00`      | Minimum BPM     |
+| 10        | `0x0A` (10)  | `0x00` (0)    | `0A 00`      | Extended min (tested) |
+| 40        | `0x28` (40)  | `0x00` (0)    | `28 00`      | Official minimum |
 | 120       | `0x78` (120) | `0x00` (0)    | `78 00`      | Common tempo    |
 | 200       | `0xC8` (200) | `0x00` (0)    | `C8 00`      | Fast tempo      |
 | 255       | `0xFF` (255) | `0x00` (0)    | `FF 00`      | Last single-byte value |
 | 256       | `0x00` (0)   | `0x01` (1)    | `00 01`      | First 16-bit value |
-| 260       | `0x04` (4)   | `0x01` (1)    | `04 01`      | Maximum BPM     |
+| 260       | `0x04` (4)   | `0x01` (1)    | `04 01`      | Official maximum |
+| 360       | `0x68` (104) | `0x01` (1)    | `68 01`      | Extended max (tested) |
 
 ### Decoding Algorithm
 
@@ -465,7 +474,7 @@ def decode_bpm(byte5, byte6):
         byte6: High byte of BPM (packet byte 6)
     
     Returns:
-        BPM value (40-260)
+        BPM value
     """
     return byte5 + (byte6 * 256)
 ```
@@ -478,12 +487,13 @@ def encode_bpm(bpm):
     Encode BPM as 16-bit little-endian for sending to device
     
     Args:
-        bpm: BPM value (40-260)
+        bpm: BPM value (10-360+ works, official 40-260)
     
     Returns:
         Tuple of (low_byte, high_byte)
     """
-    clamped = max(40, min(260, bpm))
+    # Extended range works! Official app limits to 40-260
+    clamped = max(10, min(360, bpm))
     return (clamped & 0xFF, (clamped >> 8) & 0xFF)
 ```
 
@@ -1210,7 +1220,10 @@ This documentation is the result of independent reverse engineering for interope
 - **MAJOR DISCOVERY**: BPM is 16-bit little-endian, NOT single byte with wrap-around!
   - Byte 5 = BPM low byte, Byte 6 = BPM high byte
   - Formula: `BPM = byte5 + (byte6 * 256)`
-  - Range: 40-260 BPM (0x28 to 0x0104)
+- **EXTENDED BPM RANGE DISCOVERED**: Device accepts **10-360+ BPM**!
+  - Official manual/app limits: 40-260 BPM
+  - Actual tested working range: 10-360+ BPM
+  - This extended range is NOT available in MOOER Studio app
 - **CORRECTED**: Bank/Slot change packet structure
   - Byte 5 = Bank (0-6), Byte 6 = Slot (0-6)
   - Both sent in same packet (not separate as previously documented)

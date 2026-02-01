@@ -209,8 +209,10 @@ export const CMD_MODE_BPM = 0x96; // Change tempo
 export const CMD_PLAY = 0x01;
 export const CMD_STOP = 0x00;
 
-// BPM constraints (device supports 40-260 BPM)
+// BPM constraints
 // Protocol uses 16-bit little-endian encoding: byte5=low, byte6=high
+// Official manual states 40-260, but device actually accepts wider range!
+// Tested working: 10-360+ BPM (beyond official MOOER Studio app limits)
 export const MIN_BPM = 10;
 export const MAX_BPM = 360;
 
