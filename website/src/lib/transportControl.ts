@@ -212,9 +212,25 @@ export function updateSlotSelection(bankIdx: number, slotIdx: number): void {
 }
 
 /**
+ * Clear progress bar for a specific slot
+ */
+export function clearSlotProgress(bankIdx: number, slotIdx: number): void {
+  const progressFill = document.getElementById(`progress-${bankIdx}-${slotIdx}`);
+  if (progressFill) {
+    progressFill.style.width = "0%";
+  }
+}
+
+/**
  * Update playing slot display
  */
-export function updatePlayingSlot(bankIdx: number | null, slotIdx: number | null): void {
+export function updatePlayingSlot(bankIdx: number | null, slotIdx: number | null, prevBankIdx?: number | null, prevSlotIdx?: number | null): void {
+  // Clear progress from previous playing slot
+  if (prevBankIdx !== undefined && prevSlotIdx !== undefined && 
+      prevBankIdx !== null && prevSlotIdx !== null) {
+    clearSlotProgress(prevBankIdx, prevSlotIdx);
+  }
+  
   // Remove playing state from all slots
   const allSlots = document.querySelectorAll(".slot");
   allSlots.forEach((el) => el.classList.remove("playing"));
@@ -319,7 +335,8 @@ export function subscribeTransportPanel(): void {
       state.playingBank !== prevState.playingBank ||
       state.playingSlot !== prevState.playingSlot
     ) {
-      updatePlayingSlot(state.playingBank, state.playingSlot);
+      // Pass previous values so we can clear the old slot's progress bar
+      updatePlayingSlot(state.playingBank, state.playingSlot, prevState.playingBank, prevState.playingSlot);
     }
     
     // Progress changed
