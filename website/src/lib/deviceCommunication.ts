@@ -3,7 +3,14 @@
 
 import { deviceStore, getDeviceState } from "../stores/deviceStore";
 import { getMidiState } from "../stores/midiStore";
-import { createRequestPacket } from "./config";
+import { 
+  createRequestPacket, 
+  createSettingsPacket, 
+  createPlayStopPacket,
+  CMD_MODE_BANK_SLOT,
+  CMD_MODE_PATTERN,
+  CMD_MODE_BPM,
+} from "./config";
 import { handleInputReport } from "./packetHandlers";
 import { addOutput, updateStatus, clearDeviceInfo } from "./uiHelpers";
 import { syncDrummerToMIDI } from "./midiSync";
@@ -89,8 +96,10 @@ export async function connectToDevice(
     // Update button states
     const connectBtn = document.getElementById("connectBtn");
     const disconnectBtn = document.getElementById("disconnectBtn");
+    const playPauseBtn = document.getElementById("playPauseBtn");
     if (connectBtn) (connectBtn as HTMLButtonElement).disabled = true;
     if (disconnectBtn) (disconnectBtn as HTMLButtonElement).disabled = false;
+    if (playPauseBtn) (playPauseBtn as HTMLButtonElement).disabled = false;
 
     // Set up input report listener
     selectedDevice.addEventListener("inputreport", handleInputReport);
@@ -151,8 +160,10 @@ export async function disconnectDevice(): Promise<void> {
     // Update button states
     const connectBtn = document.getElementById("connectBtn");
     const disconnectBtn = document.getElementById("disconnectBtn");
+    const playPauseBtn = document.getElementById("playPauseBtn");
     if (connectBtn) (connectBtn as HTMLButtonElement).disabled = false;
     if (disconnectBtn) (disconnectBtn as HTMLButtonElement).disabled = true;
+    if (playPauseBtn) (playPauseBtn as HTMLButtonElement).disabled = true;
 
     updateStatus("not connected");
     clearDeviceInfo();
@@ -181,8 +192,9 @@ async function sendConnectRequest(): Promise<void> {
 
 /**
  * Send state request (Type 0x02) to the device
+ * Can be called after sending commands to read back actual device state
  */
-async function sendStateRequest(): Promise<void> {
+export async function sendStateRequest(): Promise<void> {
   const state = getDeviceState();
   if (!state.device) return;
 
@@ -190,6 +202,124 @@ async function sendStateRequest(): Promise<void> {
   try {
     await state.device.sendReport(0, packet);
     addOutput("Sent STATE request (Type 0x02)", "SENT");
+  } catch (error) {
+    const err = error as Error;
+    addOutput(`Send error: ${err.message}`, "ERROR");
+  }
+}
+
+/**
+ * Send bank/slot change command (Type 0x03, Mode 0x91)
+ * @param bank - Bank index (0-6)
+ * @param slot - Slot index (0-6)
+ */
+export async function sendBankSlotChange(bank: number, slot: number): Promise<void> {
+  const state = getDeviceState();
+  if (!state.device || !state.device.opened) {
+    addOutput("Device not connected", "ERROR");
+    return;
+  }
+
+  const packet = createSettingsPacket(CMD_MODE_BANK_SLOT, [bank, slot]);
+  try {
+    await state.device.sendReport(0, packet);
+    addOutput(`Sent BANK/SLOT change: Bank ${bank + 1}, Slot ${slot + 1}`, "SENT");
+    
+    // Wait for device to process, then read actual state back
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await sendStateRequest();
+  } catch (error) {
+    const err = error as Error;
+    addOutput(`Send error: ${err.message}`, "ERROR");
+  }
+}
+
+/**
+ * Send pattern change command for current slot (Type 0x03, Mode 0x93)
+ * @param genre - Genre index (0-10)
+ * @param pattern - Pattern index (0-10)
+ */
+export async function sendPatternChange(genre: number, pattern: number): Promise<void> {
+  const state = getDeviceState();
+  if (!state.device || !state.device.opened) {
+    addOutput("Device not connected", "ERROR");
+    return;
+  }
+
+  const packet = createSettingsPacket(CMD_MODE_PATTERN, [genre, pattern]);
+  try {
+    await state.device.sendReport(0, packet);
+    addOutput(`Sent PATTERN change: Genre ${genre}, Pattern ${pattern + 1}`, "SENT");
+  } catch (error) {
+    const err = error as Error;
+    addOutput(`Send error: ${err.message}`, "ERROR");
+  }
+}
+
+/**
+ * Send BPM change command (Type 0x03, Mode 0x96)
+ * @param bpm - BPM value (40-260)
+ */
+export async function sendBpmChange(bpm: number): Promise<void> {
+  const state = getDeviceState();
+  if (!state.device || !state.device.opened) {
+    addOutput("Device not connected", "ERROR");
+    return;
+  }
+
+  // Clamp BPM to valid range
+  const clampedBpm = Math.max(40, Math.min(260, bpm));
+  
+  const packet = createSettingsPacket(CMD_MODE_BPM, [clampedBpm]);
+  try {
+    await state.device.sendReport(0, packet);
+    addOutput(`Sent BPM change: ${clampedBpm}`, "SENT");
+  } catch (error) {
+    const err = error as Error;
+    addOutput(`Send error: ${err.message}`, "ERROR");
+  }
+}
+
+/**
+ * Send play command (Type 0x02, Mode 0x92, Byte5=0x01)
+ */
+export async function sendPlayCommand(): Promise<void> {
+  const state = getDeviceState();
+  if (!state.device || !state.device.opened) {
+    addOutput("Device not connected", "ERROR");
+    return;
+  }
+
+  const packet = createPlayStopPacket(true);
+  try {
+    await state.device.sendReport(0, packet);
+    addOutput("Sent PLAY command", "SENT");
+    
+    // Update store
+    deviceStore.getState().setIsPlaying(true);
+  } catch (error) {
+    const err = error as Error;
+    addOutput(`Send error: ${err.message}`, "ERROR");
+  }
+}
+
+/**
+ * Send stop command (Type 0x02, Mode 0x92, Byte5=0x00)
+ */
+export async function sendStopCommand(): Promise<void> {
+  const state = getDeviceState();
+  if (!state.device || !state.device.opened) {
+    addOutput("Device not connected", "ERROR");
+    return;
+  }
+
+  const packet = createPlayStopPacket(false);
+  try {
+    await state.device.sendReport(0, packet);
+    addOutput("Sent STOP command", "SENT");
+    
+    // Update store
+    deviceStore.getState().setIsPlaying(false);
   } catch (error) {
     const err = error as Error;
     addOutput(`Send error: ${err.message}`, "ERROR");

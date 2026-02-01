@@ -120,6 +120,7 @@ function handleStatusPacket(packet: Uint8Array): void {
     // After init complete: handle actual state changes
     if (stateByte === STATE_STOPPED && state.currentState === "RUNNING") {
       deviceStore.getState().setState("STOPPED");
+      deviceStore.getState().setPlayingBankSlot(null, null);
       addOutput("State changed: STOPPED", "STATE_CHANGE");
       onDrummerStateChange("STOPPED");
     } else if (
@@ -127,6 +128,13 @@ function handleStatusPacket(packet: Uint8Array): void {
       state.currentState === "STOPPED"
     ) {
       deviceStore.getState().setState("RUNNING");
+      // Set the playing slot to the currently selected slot
+      if (state.selectedBank !== null && state.selectedSlot !== null) {
+        deviceStore.getState().setPlayingBankSlot(state.selectedBank, state.selectedSlot);
+      } else if (state.currentBank !== null) {
+        const slot = state.currentSlot !== null ? state.currentSlot : 0;
+        deviceStore.getState().setPlayingBankSlot(state.currentBank, slot);
+      }
       addOutput("State changed: RUNNING", "STATE_CHANGE");
       onDrummerStateChange("RUNNING");
     }
@@ -203,12 +211,29 @@ function handleSettingsPacket(packet: Uint8Array): void {
       );
     }
   }
-  // Mode 0x91: Bank change
+  // Mode 0x91: Bank/Slot change
   else if (mode === STATE_BANK_CHANGE) {
-    const bank = packet[6];
-    if (bank !== state.currentBank) {
-      deviceStore.getState().setBank(bank);
-      addOutput(`Bank changed: ${bank + 1}`, "SETTINGS_CHANGE");
+    const bank = packet[5];
+    const slot = packet[6];
+    
+    const bankChanged = bank !== state.currentBank;
+    const slotChanged = slot !== state.currentSlot;
+    
+    if (bankChanged || slotChanged) {
+      deviceStore.getState().setBankSlot(bank, slot);
+      
+      if (bankChanged && slotChanged) {
+        addOutput(`Bank/Slot changed: Bank ${bank + 1}, Slot ${slot + 1}`, "SETTINGS_CHANGE");
+      } else if (bankChanged) {
+        addOutput(`Bank changed: ${bank + 1}`, "SETTINGS_CHANGE");
+      } else {
+        addOutput(`Slot changed: ${slot + 1}`, "SETTINGS_CHANGE");
+      }
+      
+      // If we're playing, update the playing slot
+      if (state.isPlaying) {
+        deviceStore.getState().setPlayingBankSlot(bank, slot);
+      }
     }
   }
   // Modes 0x94, 0x97: Confirmation packets (silent)

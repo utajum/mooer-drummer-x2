@@ -1,0 +1,379 @@
+// MOOER DRUMMER X2 - Transport Control Panel
+// Handles the Song Grid UI with banks and slots
+
+import { deviceStore, getDeviceState } from "../stores/deviceStore";
+import type { SlotInfo } from "../stores/deviceStore";
+import { NUM_BANKS, NUM_SLOTS, GENRES } from "./config";
+import { sendBankSlotChange, sendPlayCommand, sendStopCommand } from "./deviceCommunication";
+import { addOutput } from "./uiHelpers";
+
+/**
+ * Initialize the transport panel UI
+ * Creates the bank grid with 7 banks x 7 slots
+ */
+export function initTransportPanel(): void {
+  const bankGrid = document.getElementById("bankGrid");
+  if (!bankGrid) return;
+
+  // Clear existing content
+  bankGrid.innerHTML = "";
+
+  const state = getDeviceState();
+
+  // Create 7 bank rows
+  for (let bankIdx = 0; bankIdx < NUM_BANKS; bankIdx++) {
+    const bankRow = document.createElement("div");
+    bankRow.className = "bank-row";
+    bankRow.dataset.bank = String(bankIdx);
+
+    // Bank number indicator
+    const bankNumber = document.createElement("div");
+    bankNumber.className = "bank-number";
+    if (state.currentBank === bankIdx || state.selectedBank === bankIdx) {
+      bankNumber.classList.add("active");
+    }
+    bankNumber.textContent = String(bankIdx + 1);
+    bankNumber.dataset.bank = String(bankIdx);
+    bankNumber.addEventListener("click", handleBankClick);
+    bankRow.appendChild(bankNumber);
+
+    // Slots container
+    const slotsContainer = document.createElement("div");
+    slotsContainer.className = "slots-container";
+
+    // Create 7 slots per bank
+    for (let slotIdx = 0; slotIdx < NUM_SLOTS; slotIdx++) {
+      const slot = createSlotElement(bankIdx, slotIdx, state.slotGrid[bankIdx][slotIdx]);
+      
+      // Check if this slot is selected or playing
+      if (state.selectedBank === bankIdx && state.selectedSlot === slotIdx) {
+        slot.classList.add("selected");
+      }
+      if (state.playingBank === bankIdx && state.playingSlot === slotIdx) {
+        slot.classList.add("playing");
+      }
+      
+      slotsContainer.appendChild(slot);
+    }
+
+    bankRow.appendChild(slotsContainer);
+    bankGrid.appendChild(bankRow);
+  }
+}
+
+/**
+ * Create a slot element with all its children
+ */
+function createSlotElement(bankIdx: number, slotIdx: number, info: SlotInfo): HTMLElement {
+  const slot = document.createElement("div");
+  slot.className = "slot";
+  slot.dataset.bank = String(bankIdx);
+  slot.dataset.slot = String(slotIdx);
+
+  // Slot number
+  const slotNumber = document.createElement("div");
+  slotNumber.className = "slot-number";
+  slotNumber.textContent = String(slotIdx + 1);
+  slot.appendChild(slotNumber);
+
+  // Progress background (for playing animation)
+  const progressBg = document.createElement("div");
+  progressBg.className = "slot-progress-bg";
+  
+  const progressFill = document.createElement("div");
+  progressFill.className = "slot-progress-fill";
+  progressFill.id = `progress-${bankIdx}-${slotIdx}`;
+  progressBg.appendChild(progressFill);
+  slot.appendChild(progressBg);
+
+  // Play icon (shown when playing)
+  const playIcon = document.createElement("div");
+  playIcon.className = "slot-play-icon";
+  playIcon.innerHTML = "&#9208;"; // Pause symbol (will show when playing)
+  slot.appendChild(playIcon);
+
+  // Slot info (pattern name and time sig)
+  const slotInfo = document.createElement("div");
+  slotInfo.className = "slot-info";
+  slotInfo.id = `slot-info-${bankIdx}-${slotIdx}`;
+
+  const patternName = document.createElement("div");
+  patternName.className = "slot-pattern";
+  patternName.id = `slot-pattern-${bankIdx}-${slotIdx}`;
+  // Format: GENRE_XX (like ROCK_02)
+  patternName.textContent = formatPatternName(info.genreName, info.patternNum);
+  
+  const timeSig = document.createElement("div");
+  timeSig.className = "slot-timesig";
+  timeSig.id = `slot-timesig-${bankIdx}-${slotIdx}`;
+  timeSig.textContent = info.timeSig;
+
+  slotInfo.appendChild(patternName);
+  slotInfo.appendChild(timeSig);
+  slot.appendChild(slotInfo);
+
+  // Click handler
+  slot.addEventListener("click", handleSlotClick);
+
+  return slot;
+}
+
+/**
+ * Format pattern name like "ROCK_02"
+ */
+function formatPatternName(genreName: string, patternNum: number): string {
+  const shortName = genreName.toUpperCase().substring(0, 6);
+  const patternStr = String(patternNum + 1).padStart(2, "0");
+  return `${shortName}_${patternStr}`;
+}
+
+/**
+ * Handle bank number click
+ */
+function handleBankClick(event: Event): void {
+  const target = event.currentTarget as HTMLElement;
+  const bankIdx = parseInt(target.dataset.bank || "0", 10);
+  
+  const state = getDeviceState();
+  
+  // Select this bank, keep current slot or default to slot 0
+  const slotIdx = state.selectedSlot !== null ? state.selectedSlot : 0;
+  
+  addOutput(`Selecting Bank ${bankIdx + 1}, Slot ${slotIdx + 1}`, "INFO");
+  
+  // Update store
+  deviceStore.getState().setSelectedBankSlot(bankIdx, slotIdx);
+  
+  // Send command to device if connected
+  if (state.device && state.device.opened) {
+    sendBankSlotChange(bankIdx, slotIdx);
+  }
+  
+  // Update UI
+  updateBankSelection(bankIdx);
+}
+
+/**
+ * Handle slot click
+ */
+function handleSlotClick(event: Event): void {
+  const target = event.currentTarget as HTMLElement;
+  const bankIdx = parseInt(target.dataset.bank || "0", 10);
+  const slotIdx = parseInt(target.dataset.slot || "0", 10);
+  
+  const state = getDeviceState();
+  
+  addOutput(`Selecting Bank ${bankIdx + 1}, Slot ${slotIdx + 1}`, "INFO");
+  
+  // Update store
+  deviceStore.getState().setSelectedBankSlot(bankIdx, slotIdx);
+  
+  // Send command to device if connected
+  if (state.device && state.device.opened) {
+    sendBankSlotChange(bankIdx, slotIdx);
+  }
+  
+  // Update UI
+  updateSlotSelection(bankIdx, slotIdx);
+}
+
+/**
+ * Update bank number highlighting
+ */
+export function updateBankSelection(activeBankIdx: number): void {
+  const bankNumbers = document.querySelectorAll(".bank-number");
+  bankNumbers.forEach((el) => {
+    const bankEl = el as HTMLElement;
+    const bankIdx = parseInt(bankEl.dataset.bank || "-1", 10);
+    if (bankIdx === activeBankIdx) {
+      bankEl.classList.add("active");
+    } else {
+      bankEl.classList.remove("active");
+    }
+  });
+}
+
+/**
+ * Update slot selection highlighting
+ */
+export function updateSlotSelection(bankIdx: number, slotIdx: number): void {
+  // Remove selection from all slots
+  const allSlots = document.querySelectorAll(".slot");
+  allSlots.forEach((el) => el.classList.remove("selected"));
+  
+  // Add selection to the clicked slot
+  const slot = document.querySelector(`.slot[data-bank="${bankIdx}"][data-slot="${slotIdx}"]`);
+  if (slot) {
+    slot.classList.add("selected");
+  }
+  
+  // Update bank selection too
+  updateBankSelection(bankIdx);
+}
+
+/**
+ * Update playing slot display
+ */
+export function updatePlayingSlot(bankIdx: number | null, slotIdx: number | null): void {
+  // Remove playing state from all slots
+  const allSlots = document.querySelectorAll(".slot");
+  allSlots.forEach((el) => el.classList.remove("playing"));
+  
+  // Add playing state to the current slot
+  if (bankIdx !== null && slotIdx !== null) {
+    const slot = document.querySelector(`.slot[data-bank="${bankIdx}"][data-slot="${slotIdx}"]`);
+    if (slot) {
+      slot.classList.add("playing");
+    }
+  }
+}
+
+/**
+ * Update progress bar for playing slot
+ */
+export function updateSlotProgress(bankIdx: number, slotIdx: number, progress: number): void {
+  const progressFill = document.getElementById(`progress-${bankIdx}-${slotIdx}`);
+  if (progressFill) {
+    progressFill.style.width = `${progress}%`;
+  }
+}
+
+/**
+ * Update slot info display
+ */
+export function updateSlotInfo(bankIdx: number, slotIdx: number, info: SlotInfo): void {
+  const patternEl = document.getElementById(`slot-pattern-${bankIdx}-${slotIdx}`);
+  const timeSigEl = document.getElementById(`slot-timesig-${bankIdx}-${slotIdx}`);
+  
+  if (patternEl) {
+    patternEl.textContent = formatPatternName(info.genreName, info.patternNum);
+  }
+  if (timeSigEl) {
+    timeSigEl.textContent = info.timeSig;
+  }
+}
+
+/**
+ * Handle play button click
+ */
+export function handlePlayButtonClick(): void {
+  const state = getDeviceState();
+  
+  if (!state.device || !state.device.opened) {
+    addOutput("Device not connected", "ERROR");
+    return;
+  }
+  
+  if (state.isPlaying) {
+    // Stop playback
+    addOutput("Stopping playback...", "INFO");
+    sendStopCommand();
+  } else {
+    // Start playback
+    addOutput("Starting playback...", "INFO");
+    sendPlayCommand();
+  }
+}
+
+/**
+ * Update play button state
+ */
+export function updatePlayButton(isPlaying: boolean): void {
+  const playBtn = document.getElementById("playPauseBtn");
+  if (!playBtn) return;
+  
+  if (isPlaying) {
+    playBtn.classList.add("playing");
+    playBtn.innerHTML = "&#9724; STOP"; // Stop square
+  } else {
+    playBtn.classList.remove("playing");
+    playBtn.innerHTML = "&#9654; PLAY"; // Play triangle
+  }
+}
+
+/**
+ * Subscribe to store changes and update UI
+ */
+export function subscribeTransportPanel(): void {
+  let prevState = getDeviceState();
+  let isUpdating = false; // Prevent recursive updates
+  
+  deviceStore.subscribe((state) => {
+    // Prevent recursive updates
+    if (isUpdating) return;
+    
+    // Check what changed and update UI accordingly
+    
+    // Bank/slot selection changed - just update UI, don't modify state
+    if (
+      state.selectedBank !== prevState.selectedBank ||
+      state.selectedSlot !== prevState.selectedSlot
+    ) {
+      if (state.selectedBank !== null && state.selectedSlot !== null) {
+        updateSlotSelection(state.selectedBank, state.selectedSlot);
+      }
+    }
+    
+    // Playing slot changed
+    if (
+      state.playingBank !== prevState.playingBank ||
+      state.playingSlot !== prevState.playingSlot
+    ) {
+      updatePlayingSlot(state.playingBank, state.playingSlot);
+    }
+    
+    // Progress changed
+    if (
+      state.playingProgress !== prevState.playingProgress &&
+      state.playingBank !== null &&
+      state.playingSlot !== null
+    ) {
+      updateSlotProgress(state.playingBank, state.playingSlot, state.playingProgress);
+    }
+    
+    // Playing state changed
+    if (state.isPlaying !== prevState.isPlaying) {
+      updatePlayButton(state.isPlaying);
+      
+      // When playback starts, set the currently selected slot as playing
+      if (state.isPlaying && state.selectedBank !== null && state.selectedSlot !== null) {
+        isUpdating = true;
+        deviceStore.getState().setPlayingBankSlot(state.selectedBank, state.selectedSlot);
+        isUpdating = false;
+      } else if (!state.isPlaying) {
+        // Clear progress when stopped
+        if (prevState.playingBank !== null && prevState.playingSlot !== null) {
+          updateSlotProgress(prevState.playingBank, prevState.playingSlot, 0);
+        }
+      }
+    }
+    
+    // Current bank/slot changed from device - sync to selected state
+    // Only update if this is a change from the device, not from UI
+    if (
+      (state.currentBank !== prevState.currentBank || state.currentSlot !== prevState.currentSlot) &&
+      state.currentBank !== null
+    ) {
+      const slotIdx = state.currentSlot !== null ? state.currentSlot : 0;
+      
+      // Only update selection if it differs from current
+      if (state.selectedBank !== state.currentBank || state.selectedSlot !== slotIdx) {
+        isUpdating = true;
+        deviceStore.getState().setSelectedBankSlot(state.currentBank, slotIdx);
+        isUpdating = false;
+      }
+      updateBankSelection(state.currentBank);
+    }
+    
+    // Slot grid info changed - update the specific slot display
+    // Don't re-render entire grid, just update changed slots
+    if (state.slotGrid !== prevState.slotGrid && state.currentBank !== null && state.currentSlot !== null) {
+      const info = state.slotGrid[state.currentBank]?.[state.currentSlot];
+      if (info) {
+        updateSlotInfo(state.currentBank, state.currentSlot, info);
+      }
+    }
+    
+    prevState = { ...state };
+  });
+}

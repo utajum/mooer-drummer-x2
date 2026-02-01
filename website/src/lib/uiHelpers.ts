@@ -239,6 +239,21 @@ export function initUISubscriptions(): void {
         bankEl.textContent =
           state.currentBank !== null ? (state.currentBank + 1).toString() : "-";
     }
+
+    if (state.currentSlot !== prevState.currentSlot) {
+      const slotEl = document.getElementById("slot");
+      if (slotEl)
+        slotEl.textContent =
+          state.currentSlot !== null ? (state.currentSlot + 1).toString() : "-";
+    }
+
+    // Update play button enabled state based on connection
+    if (state.device !== prevState.device) {
+      const playBtn = document.getElementById("playPauseBtn") as HTMLButtonElement;
+      if (playBtn) {
+        playBtn.disabled = !state.device || !state.device.opened;
+      }
+    }
   });
 
   // Subscribe to MIDI store changes
@@ -271,6 +286,7 @@ export function clearDeviceInfo(): void {
     genre: "-",
     pattern: "-",
     bank: "-",
+    slot: "-",
     barLength: "-",
     frame: "-",
     maxBeat: "-",

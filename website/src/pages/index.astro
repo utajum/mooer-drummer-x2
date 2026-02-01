@@ -191,10 +191,21 @@ import Layout from "../layouts/Layout.astro";
             <span class="progress-percentage" id="progressPercent">0%</span>
           </div>
         </div>
+        <div class="card-buttons" style="margin-top: 15px;">
+          <button id="playPauseBtn" class="btn-play" disabled>&#9654; PLAY</button>
+        </div>
       </div>
 
       <div class="panel">
-        <h2>Pattern Info</h2>
+        <h2>Active Slot</h2>
+        <div class="data-item">
+          <div class="data-label">Bank:</div>
+          <div class="data-value" id="bank">-</div>
+        </div>
+        <div class="data-item">
+          <div class="data-label">Slot:</div>
+          <div class="data-value" id="slot">-</div>
+        </div>
         <div class="data-item">
           <div class="data-label">Genre:</div>
           <div class="data-value" id="genre">-</div>
@@ -204,17 +215,21 @@ import Layout from "../layouts/Layout.astro";
           <div class="data-value" id="pattern">-</div>
         </div>
         <div class="data-item">
-          <div class="data-label">Time Signature:</div>
+          <div class="data-label">Time Sig:</div>
           <div class="data-value" id="timeSig">-</div>
         </div>
         <div class="data-item">
           <div class="data-label">Bar Length:</div>
           <div class="data-value" id="barLength">-</div>
         </div>
-        <div class="data-item">
-          <div class="data-label">Bank:</div>
-          <div class="data-value" id="bank">-</div>
-        </div>
+      </div>
+    </div>
+
+    <!-- Transport Control Panel - Song Grid -->
+    <div class="panel transport-panel">
+      <h2>Song Grid</h2>
+      <div class="bank-grid" id="bankGrid">
+        <!-- Bank rows will be generated dynamically by JavaScript -->
       </div>
     </div>
 
@@ -240,6 +255,11 @@ import Layout from "../layouts/Layout.astro";
     scanForDevices,
     disconnectDevice,
   } from "../lib/deviceCommunication";
+  import {
+    initTransportPanel,
+    subscribeTransportPanel,
+    handlePlayButtonClick,
+  } from "../lib/transportControl";
 
   // PWA Install handling
   let deferredPrompt: BeforeInstallPromptEvent | null = null;
@@ -263,6 +283,10 @@ import Layout from "../layouts/Layout.astro";
     // Initialize UI subscriptions first
     initUISubscriptions();
 
+    // Initialize transport panel
+    initTransportPanel();
+    subscribeTransportPanel();
+
     // Bind button click handlers
     const connectBtn = document.getElementById("connectBtn");
     const scanBtn = document.getElementById("scanBtn");
@@ -271,6 +295,7 @@ import Layout from "../layouts/Layout.astro";
     const midiOutputSelect = document.getElementById("midiOutputSelect");
     const clearLogBtn = document.getElementById("clearLogBtn");
     const installBtn = document.getElementById("installBtn");
+    const playPauseBtn = document.getElementById("playPauseBtn");
 
     if (connectBtn) {
       connectBtn.addEventListener("click", () => requestDeviceList());
@@ -294,6 +319,10 @@ import Layout from "../layouts/Layout.astro";
 
     if (clearLogBtn) {
       clearLogBtn.addEventListener("click", () => clearOutput());
+    }
+
+    if (playPauseBtn) {
+      playPauseBtn.addEventListener("click", () => handlePlayButtonClick());
     }
 
     if (installBtn) {

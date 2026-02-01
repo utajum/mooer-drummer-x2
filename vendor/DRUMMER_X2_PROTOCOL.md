@@ -1,8 +1,8 @@
 # MOOER DRUMMER X2 - USB HID Protocol Documentation
 
-**Version**: 0.7 (Work in Progress)  
-**Date**: January 24, 2026  
-**Status**: Reverse-engineered protocol (unofficial)
+**Version**: 0.8  
+**Date**: February 1, 2026  
+**Status**: Reverse-engineered protocol (unofficial) - CRC algorithm solved!
 
 ---
 
@@ -15,9 +15,10 @@
 5. [Known State Values](#known-state-values)
 6. [BPM Encoding](#bpm-encoding)
 7. [Bar Length Encoding](#bar-length-encoding)
-8. [Unknown Fields](#unknown-fields)
-9. [Capture Examples](#capture-examples)
-10. [Tools](#tools)
+8. [CRC-16 Checksum Algorithm](#crc-16-checksum-algorithm) ← **NEW in v0.8**
+9. [Unknown Fields](#unknown-fields)
+10. [Capture Examples](#capture-examples)
+11. [Tools](#tools)
 
 ---
 
@@ -169,6 +170,60 @@ Field   │ Magic │Typ│    Request parameters     │Padding│
 **Example Request**:
 ```hex
 AA 55 02 00 90 00 0A 7C 00 00 00 00 00 00 00 00 ...  (64 bytes)
+```
+
+---
+
+#### Type `0x03` - Settings Command
+
+**Purpose**: Send settings changes to the device (bank/slot, genre/pattern, BPM)
+
+**IMPORTANT**: This packet type requires a valid CRC-16/GENIBUS checksum! See [CRC-16 Checksum Algorithm](#crc-16-checksum-algorithm).
+
+**Structure**:
+```
+Offset  0   1   2   3   4   5   6   7   8   ...  63
+        ┌───┬───┬───┬───┬───┬───┬───┬───┬───┬─────┬───┐
+Bytes   │AA │55 │03 │00 │MD │P1 │P2 │CH │CL │ ... │00 │
+        └───┴───┴───┴───┴───┴───┴───┴───┴───┴─────┴───┘
+Field   │ Magic │Typ│Res│Mod│Params │ CRC │ Padding │
+```
+
+**Fields**:
+- **Bytes 0-1**: Magic header `0xAA 0x55`
+- **Byte 2**: Packet type `0x03`
+- **Byte 3**: Reserved (`0x00`)
+- **Byte 4**: Mode byte (command type)
+- **Bytes 5-6**: Parameters (varies by mode)
+- **Bytes 7-8**: CRC-16 checksum (big-endian)
+- **Bytes 9-63**: Padding (zeros)
+
+**Mode Bytes**:
+
+| Mode | Command | Param1 | Param2 |
+|------|---------|--------|--------|
+| `0x91` | Bank/Slot Change | Bank (0-6) | Slot (0-6) |
+| `0x93` | Genre/Pattern Change | Genre (0-10) | Pattern (0-10) |
+| `0x96` | BPM Change | BPM (40-260) | 0x00 |
+
+**CRC Calculation**:
+```
+CRC input = [0x03, 0x00, mode, param1, param2]
+CRC = CRC-16/GENIBUS(input)
+```
+
+**Example - Change to Bank 2, Slot 1**:
+```
+CRC input: 03 00 91 01 00
+CRC result: 6D 15
+Full packet: AA 55 03 00 91 01 00 6D 15 00 00 ... (64 bytes)
+```
+
+**Example - Change to Genre 2 (Blues), Pattern 5**:
+```
+CRC input: 03 00 93 02 04
+CRC result: 16 A2
+Full packet: AA 55 03 00 93 02 04 16 A2 00 00 ... (64 bytes)
 ```
 
 ---
@@ -534,21 +589,112 @@ This means:
 
 ---
 
+## CRC-16 Checksum Algorithm
+
+### SOLVED: CRC-16/GENIBUS
+
+The checksum for Type 0x03 (Settings) command packets has been reverse-engineered.
+
+**Algorithm**: CRC-16/GENIBUS (also known as CRC-16/EPC, CRC-16/I-CODE, CRC-16/DARC)
+
+| Parameter | Value |
+|-----------|-------|
+| Polynomial | `0x1021` |
+| Initial Value | `0x0000` |
+| XOR Output | `0xFFFF` |
+| Reflect Input | No |
+| Reflect Output | No |
+
+### Data to CRC
+
+The CRC is calculated over bytes starting from the **packet type** (byte 2), NOT including the magic header:
+
+```
+CRC input: [0x03, 0x00, mode, param1, param2, ...]
+```
+
+For a bank/slot change command:
+- CRC input: `[0x03, 0x00, 0x91, bank, slot]`
+
+### Implementation
+
+**Python**:
+```python
+def crc16_genibus(data):
+    """CRC-16/GENIBUS: poly=0x1021, init=0x0000, xor_out=0xFFFF"""
+    crc = 0x0000
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc ^ 0xFFFF
+
+# Example: Bank 2, Slot 1 (indices 1, 0)
+crc_data = [0x03, 0x00, 0x91, 0x01, 0x00]
+crc = crc16_genibus(crc_data)  # Returns 0x6D15
+crc_hi = (crc >> 8) & 0xFF     # 0x6D
+crc_lo = crc & 0xFF            # 0x15
+```
+
+**TypeScript/JavaScript**:
+```typescript
+function calculateCRC16(data: number[]): number {
+  let crc = 0x0000;
+  for (const byte of data) {
+    crc ^= byte << 8;
+    for (let i = 0; i < 8; i++) {
+      if (crc & 0x8000) {
+        crc = ((crc << 1) ^ 0x1021) & 0xffff;
+      } else {
+        crc = (crc << 1) & 0xffff;
+      }
+    }
+  }
+  return crc ^ 0xffff;
+}
+```
+
+### Packet Structure with CRC
+
+Type 0x03 command packets require the CRC appended after the parameters:
+
+```
+Full packet: AA 55 03 00 <mode> <param1> <param2> <crc_hi> <crc_lo> 00 00 ... (pad to 64 bytes)
+```
+
+**Examples** (verified working):
+
+| Command | Mode | Params | CRC Input | CRC | Full Packet |
+|---------|------|--------|-----------|-----|-------------|
+| Bank 1, Slot 1 | 0x91 | 00 00 | 03 00 91 00 00 | 5E 24 | AA 55 03 00 91 00 00 5E 24 |
+| Bank 1, Slot 2 | 0x91 | 00 01 | 03 00 91 00 01 | 4E 05 | AA 55 03 00 91 00 01 4E 05 |
+| Bank 2, Slot 1 | 0x91 | 01 00 | 03 00 91 01 00 | 6D 15 | AA 55 03 00 91 01 00 6D 15 |
+| Bank 3, Slot 1 | 0x91 | 02 00 | 03 00 91 02 00 | 38 46 | AA 55 03 00 91 02 00 38 46 |
+| Genre 2, Pattern 1 | 0x93 | 02 00 | 03 00 93 02 00 | 56 26 | AA 55 03 00 93 02 00 56 26 |
+| Genre 2, Pattern 2 | 0x93 | 02 01 | 03 00 93 02 01 | 46 07 | AA 55 03 00 93 02 01 46 07 |
+
+### Important Notes
+
+1. **CRC is REQUIRED** for Type 0x03 commands - packets without valid CRC are silently ignored by the device
+2. **CRC bytes are big-endian** - high byte first, then low byte
+3. **Type 0x02 packets** (State Request, Play/Stop) use different/static bytes - CRC algorithm may differ or not be validated
+4. The magic header `AA 55` is NOT included in the CRC calculation
+
+---
+
 ## Unknown Fields
 
 The following fields are **not yet fully understood** and require further analysis:
 
-### Bytes 6-9 (CRC/Timing)
+### Bytes 8-9 in Response Packets
 
 **Observations**:
-- These 4 bytes change with every packet
-- Likely contain a CRC/checksum and/or timestamp
-- May include packet sequence number
-- Pattern suggests CRC-16 or CRC-32
-
-**Further Investigation Needed**:
-- Verify if bytes 6-7 are a 16-bit CRC
-- Determine if bytes 8-9 are a timestamp or counter
+- These bytes change with every response packet from the device
+- May contain timing/timestamp information
+- Not critical for command functionality
 
 ---
 
@@ -938,7 +1084,7 @@ This protocol documentation was created through:
 - [ ] Document config data structure fully (bytes 10-63)
 
 ### Medium Priority
-- [ ] Reverse-engineer CRC/checksum algorithm (bytes 6-9)
+- [x] Reverse-engineer CRC/checksum algorithm - COMPLETE (CRC-16/GENIBUS, see [CRC-16 Checksum Algorithm](#crc-16-checksum-algorithm))
 - [ ] Determine if fill state is transmitted
 - [x] Test bi-directional communication (send commands to device) - COMPLETE
 - [x] Document all 121 patterns with their time signatures - COMPLETE (see `drummer_timesig.py`)
@@ -973,7 +1119,19 @@ This documentation is the result of independent reverse engineering for interope
 
 ## Changelog
 
-### v0.7 - 2026-01-24 (Current)
+### v0.8 - 2026-02-01 (Current)
+- **MAJOR DISCOVERY**: Reverse-engineered CRC-16 checksum algorithm!
+- **Algorithm**: CRC-16/GENIBUS (poly=0x1021, init=0x0000, xor_out=0xFFFF)
+- CRC is calculated over: `[0x03, 0x00, mode, param1, param2, ...]`
+- CRC bytes are appended as big-endian (high byte first)
+- **CRITICAL**: Type 0x03 commands are IGNORED without valid CRC!
+- Added complete CRC documentation with Python and TypeScript implementations
+- Added verified examples for bank/slot and genre/pattern changes
+- Created `drummer_bank_test.py` for testing bank/slot changes with CRC
+- Updated `drummer_crc_crack.py` with CRC analysis tools
+- Web interface now correctly changes banks/slots using CRC
+
+### v0.7 - 2026-01-24
 - **SOLUTION**: Implemented hardcoded time signature lookup table from manual
 - Created `drummer_timesig.py` with complete 11x11 genre/pattern to time signature mapping
 - Time signature is now derived from genre + pattern, NOT from byte 8

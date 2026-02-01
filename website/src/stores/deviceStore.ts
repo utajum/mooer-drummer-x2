@@ -2,8 +2,17 @@
 // Manages WebHID device state
 
 import { createStore } from "zustand/vanilla";
+import { NUM_BANKS, NUM_SLOTS, GENRES, TIME_SIGNATURES } from "../lib/config";
 
 export type DeviceState = "RUNNING" | "STOPPED" | null;
+
+// Slot info structure
+export interface SlotInfo {
+  genreNum: number;
+  patternNum: number;
+  genreName: string;
+  timeSig: string;
+}
 
 export interface DeviceStoreState {
   // WebHID device reference
@@ -16,6 +25,7 @@ export interface DeviceStoreState {
   // Playback state
   currentState: DeviceState;
   connectionComplete: boolean;
+  isPlaying: boolean;
 
   // BPM and timing
   currentBpm: number | null;
@@ -29,6 +39,19 @@ export interface DeviceStoreState {
   currentTimeSig: string | null;
   currentBarLength: number | null;
   currentBank: number | null;
+  currentSlot: number | null;
+
+  // Slot grid (7 banks x 7 slots)
+  slotGrid: SlotInfo[][];
+
+  // UI selection state (for clicking on grid)
+  selectedBank: number | null;
+  selectedSlot: number | null;
+
+  // Playing slot info (which slot is currently playing)
+  playingBank: number | null;
+  playingSlot: number | null;
+  playingProgress: number; // 0-100 percentage
 }
 
 export interface DeviceStoreActions {
@@ -39,6 +62,7 @@ export interface DeviceStoreActions {
 
   // State updates
   setState: (state: DeviceState) => void;
+  setIsPlaying: (isPlaying: boolean) => void;
   setBpm: (bpm: number) => void;
   setBeatPosition: (position: number) => void;
   setMaxBeatPosition: (max: number) => void;
@@ -52,9 +76,41 @@ export interface DeviceStoreActions {
   ) => void;
   setBarLength: (barLength: number) => void;
   setBank: (bank: number) => void;
+  setSlot: (slot: number) => void;
+  setBankSlot: (bank: number, slot: number) => void;
+
+  // Slot grid updates
+  setSlotInfo: (bank: number, slot: number, info: SlotInfo) => void;
+  initializeSlotGrid: () => void;
+
+  // UI selection
+  setSelectedBankSlot: (bank: number | null, slot: number | null) => void;
+
+  // Playing state
+  setPlayingBankSlot: (bank: number | null, slot: number | null) => void;
+  setPlayingProgress: (progress: number) => void;
 
   // Reset
   reset: () => void;
+}
+
+// Create default slot grid with Pop patterns
+function createDefaultSlotGrid(): SlotInfo[][] {
+  const grid: SlotInfo[][] = [];
+  for (let bank = 0; bank < NUM_BANKS; bank++) {
+    const bankSlots: SlotInfo[] = [];
+    for (let slot = 0; slot < NUM_SLOTS; slot++) {
+      // Default all slots to Pop genre, pattern 1
+      bankSlots.push({
+        genreNum: 0,
+        patternNum: 0,
+        genreName: GENRES[0],
+        timeSig: TIME_SIGNATURES[0]?.[0] || "4/4",
+      });
+    }
+    grid.push(bankSlots);
+  }
+  return grid;
 }
 
 const initialState: DeviceStoreState = {
@@ -63,6 +119,7 @@ const initialState: DeviceStoreState = {
   firmwareVersion: null,
   currentState: null,
   connectionComplete: false,
+  isPlaying: false,
   currentBpm: null,
   beatPosition: null,
   maxBeatPosition: 0,
@@ -72,10 +129,17 @@ const initialState: DeviceStoreState = {
   currentTimeSig: null,
   currentBarLength: null,
   currentBank: null,
+  currentSlot: null,
+  slotGrid: createDefaultSlotGrid(),
+  selectedBank: null,
+  selectedSlot: null,
+  playingBank: null,
+  playingSlot: null,
+  playingProgress: 0,
 };
 
 export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
-  (set) => ({
+  (set, get) => ({
     ...initialState,
 
     setDevice: (device) => set({ device }),
@@ -85,18 +149,29 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     setConnectionComplete: (connectionComplete) => set({ connectionComplete }),
 
-    setState: (currentState) => set({ currentState }),
+    setState: (currentState) => {
+      const isPlaying = currentState === "RUNNING";
+      set({ currentState, isPlaying });
+    },
+
+    setIsPlaying: (isPlaying) => set({ isPlaying }),
 
     setBpm: (currentBpm) => set({ currentBpm }),
 
     setBeatPosition: (beatPosition) =>
-      set((state) => ({
-        beatPosition,
-        maxBeatPosition:
-          beatPosition > state.maxBeatPosition
-            ? beatPosition
-            : state.maxBeatPosition,
-      })),
+      set((state) => {
+        // Calculate progress percentage
+        const maxBeat = state.maxBeatPosition > 0 ? state.maxBeatPosition : 1;
+        const progress = Math.round((beatPosition / maxBeat) * 100);
+        return {
+          beatPosition,
+          maxBeatPosition:
+            beatPosition > state.maxBeatPosition
+              ? beatPosition
+              : state.maxBeatPosition,
+          playingProgress: progress,
+        };
+      }),
 
     setMaxBeatPosition: (maxBeatPosition) => set({ maxBeatPosition }),
 
@@ -105,20 +180,71 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       currentGenre,
       currentPattern,
       currentTimeSig
-    ) =>
-      set({
-        currentGenreNum,
-        currentGenre,
-        currentPattern,
-        currentTimeSig,
-        currentBarLength: null, // Reset bar length on pattern change
-      }),
+    ) => {
+      const state = get();
+      // Also update the slot grid if we have a current bank/slot
+      if (state.currentBank !== null && state.currentSlot !== null) {
+        const newGrid = [...state.slotGrid];
+        newGrid[state.currentBank] = [...newGrid[state.currentBank]];
+        newGrid[state.currentBank][state.currentSlot] = {
+          genreNum: currentGenreNum,
+          patternNum: currentPattern,
+          genreName: currentGenre,
+          timeSig: currentTimeSig,
+        };
+        set({
+          currentGenreNum,
+          currentGenre,
+          currentPattern,
+          currentTimeSig,
+          currentBarLength: null,
+          slotGrid: newGrid,
+        });
+      } else {
+        set({
+          currentGenreNum,
+          currentGenre,
+          currentPattern,
+          currentTimeSig,
+          currentBarLength: null,
+        });
+      }
+    },
 
     setBarLength: (currentBarLength) => set({ currentBarLength }),
 
     setBank: (currentBank) => set({ currentBank }),
 
-    reset: () => set(initialState),
+    setSlot: (currentSlot) => set({ currentSlot }),
+
+    setBankSlot: (bank, slot) => set({ 
+      currentBank: bank, 
+      currentSlot: slot,
+      selectedBank: bank,
+      selectedSlot: slot,
+    }),
+
+    setSlotInfo: (bank, slot, info) => {
+      const state = get();
+      const newGrid = [...state.slotGrid];
+      newGrid[bank] = [...newGrid[bank]];
+      newGrid[bank][slot] = info;
+      set({ slotGrid: newGrid });
+    },
+
+    initializeSlotGrid: () => {
+      set({ slotGrid: createDefaultSlotGrid() });
+    },
+
+    setSelectedBankSlot: (selectedBank, selectedSlot) =>
+      set({ selectedBank, selectedSlot }),
+
+    setPlayingBankSlot: (playingBank, playingSlot) =>
+      set({ playingBank, playingSlot }),
+
+    setPlayingProgress: (playingProgress) => set({ playingProgress }),
+
+    reset: () => set({ ...initialState, slotGrid: createDefaultSlotGrid() }),
   })
 );
 

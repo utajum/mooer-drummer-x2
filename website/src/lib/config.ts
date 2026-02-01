@@ -186,12 +186,28 @@ export const MIDI_SONG_POSITION = 0xf2; // Song Position Pointer (SPP)
 // MIDI Clock pulses per quarter note
 export const PPQ = 24;
 
-// Protocol state bytes
+// Protocol state bytes (responses from device)
 export const STATE_STOPPED = 0x92;
 export const STATE_RUNNING = 0x95;
 export const STATE_BPM_CHANGE = 0x96;
 export const STATE_GENRE_PATTERN = 0x93;
 export const STATE_BANK_CHANGE = 0x91;
+
+// Command modes (for sending to device)
+export const CMD_MODE_BANK_SLOT = 0x91;     // Select bank/slot
+export const CMD_MODE_PLAY_STOP = 0x92;     // Play/Stop control
+export const CMD_MODE_PATTERN = 0x93;       // Change pattern for current slot
+export const CMD_MODE_BPM = 0x96;           // Change tempo
+
+// Play/Stop command bytes
+export const CMD_PLAY = 0x01;
+export const CMD_STOP = 0x00;
+
+// Grid dimensions
+export const NUM_BANKS = 7;
+export const NUM_SLOTS = 7;
+export const NUM_PATTERNS = 11;
+export const NUM_GENRES = 11;
 
 /**
  * Get time signature for a given genre and pattern
@@ -217,6 +233,28 @@ export function getGenreName(genreNum: number | null): string {
 }
 
 /**
+ * Calculate CRC-16/GENIBUS checksum for DRUMMER X2 commands
+ * Algorithm: poly=0x1021, init=0x0000, xor_out=0xFFFF, no reflection
+ * 
+ * @param data - Array of bytes to calculate CRC over
+ * @returns 16-bit CRC value
+ */
+export function calculateCRC16(data: number[]): number {
+  let crc = 0x0000;
+  for (const byte of data) {
+    crc ^= byte << 8;
+    for (let i = 0; i < 8; i++) {
+      if (crc & 0x8000) {
+        crc = ((crc << 1) ^ 0x1021) & 0xffff;
+      } else {
+        crc = (crc << 1) & 0xffff;
+      }
+    }
+  }
+  return crc ^ 0xffff;
+}
+
+/**
  * Create a 64-byte request packet for the DRUMMER X2
  */
 export function createRequestPacket(type: number, data?: number[]): Uint8Array {
@@ -230,4 +268,34 @@ export function createRequestPacket(type: number, data?: number[]): Uint8Array {
     }
   }
   return packet;
+}
+
+/**
+ * Create a Type 0x03 settings command packet with CRC checksum
+ * Structure: aa 55 03 00 <mode> <param1> <param2> <crc_hi> <crc_lo>
+ * CRC is calculated over: [0x03, 0x00, mode, param1, param2, ...]
+ */
+export function createSettingsPacket(mode: number, params: number[]): Uint8Array {
+  // Data to calculate CRC over: packet type (0x03) + 0x00 + mode + params
+  const crcData = [0x03, 0x00, mode, ...params];
+  const crc = calculateCRC16(crcData);
+  const crcHi = (crc >> 8) & 0xff;
+  const crcLo = crc & 0xff;
+  
+  // Build packet: 0x00, mode, params..., crc_hi, crc_lo
+  return createRequestPacket(0x03, [0x00, mode, ...params, crcHi, crcLo]);
+}
+
+/**
+ * Create a Type 0x02 control command packet (for play/stop)
+ * Structure: aa 55 02 00 92 <play/stop> <extra bytes>
+ */
+export function createPlayStopPacket(isPlay: boolean): Uint8Array {
+  if (isPlay) {
+    // Play packet: aa 55 02 00 92 01 7c 3f 00 00 00 00
+    return createRequestPacket(0x02, [0x00, CMD_MODE_PLAY_STOP, CMD_PLAY, 0x7c, 0x3f, 0x00, 0x00, 0x00, 0x00]);
+  } else {
+    // Stop packet: aa 55 02 00 92 00 6c 1e 10 3d db 68
+    return createRequestPacket(0x02, [0x00, CMD_MODE_PLAY_STOP, CMD_STOP, 0x6c, 0x1e, 0x10, 0x3d, 0xdb, 0x68]);
+  }
 }
