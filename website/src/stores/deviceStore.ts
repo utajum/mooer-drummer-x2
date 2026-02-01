@@ -184,12 +184,12 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       try {
         // Send BPM change to device
         const packet = createSettingsPacket(CMD_MODE_BPM, [clampedBpm, 0x00]);
-        await state.device.sendReport(0, packet);
+        await state.device.sendReport(0, packet as BufferSource);
 
         // Wait for device to process, then request state update so UI reflects actual device state
         await new Promise((resolve) => setTimeout(resolve, 200));
         const statePacket = createStateRequestPacket();
-        await state.device.sendReport(0, statePacket);
+        await state.device.sendReport(0, statePacket as BufferSource);
       } catch (err) {
         console.error("BPM send error:", err);
       }

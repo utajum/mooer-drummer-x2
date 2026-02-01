@@ -182,7 +182,7 @@ async function sendConnectRequest(): Promise<void> {
 
   const packet = createConnectPacket();
   try {
-    await state.device.sendReport(0, packet);
+    await state.device.sendReport(0, packet as BufferSource);
     addOutput("Sent CONNECT request (Type 0x01)", "SENT");
   } catch (error) {
     const err = error as Error;
@@ -200,7 +200,7 @@ export async function sendStateRequest(): Promise<void> {
 
   const packet = createStateRequestPacket();
   try {
-    await state.device.sendReport(0, packet);
+    await state.device.sendReport(0, packet as BufferSource);
     addOutput("Sent STATE request (Type 0x02)", "SENT");
   } catch (error) {
     const err = error as Error;
@@ -222,7 +222,7 @@ export async function sendBankSlotChange(bank: number, slot: number): Promise<vo
 
   const packet = createSettingsPacket(CMD_MODE_BANK_SLOT, [bank, slot]);
   try {
-    await state.device.sendReport(0, packet);
+    await state.device.sendReport(0, packet as BufferSource);
     addOutput(`Sent BANK/SLOT change: Bank ${bank + 1}, Slot ${slot + 1}`, "SENT");
     
     // Wait for device to process, then read actual state back
@@ -248,7 +248,7 @@ export async function sendPatternChange(genre: number, pattern: number): Promise
 
   const packet = createSettingsPacket(CMD_MODE_PATTERN, [genre, pattern]);
   try {
-    await state.device.sendReport(0, packet);
+    await state.device.sendReport(0, packet as BufferSource);
     addOutput(`Sent PATTERN change: Genre ${genre}, Pattern ${pattern + 1}`, "SENT");
   } catch (error) {
     const err = error as Error;
@@ -277,7 +277,7 @@ export async function sendPlayCommand(): Promise<void> {
 
   const packet = createPlayStopPacket(true);
   try {
-    await state.device.sendReport(0, packet);
+    await state.device.sendReport(0, packet as BufferSource);
     addOutput("Sent PLAY command", "SENT");
     
     // Update store
@@ -300,7 +300,7 @@ export async function sendStopCommand(): Promise<void> {
 
   const packet = createPlayStopPacket(false);
   try {
-    await state.device.sendReport(0, packet);
+    await state.device.sendReport(0, packet as BufferSource);
     addOutput("Sent STOP command", "SENT");
     
     // Update store
