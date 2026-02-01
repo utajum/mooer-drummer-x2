@@ -164,8 +164,52 @@ import Layout from "../layouts/Layout.astro";
     </div>
 
     <div class="panels">
-      <div class="panel">
+      <div class="panel panel-with-tempo">
         <h2>Playback Status</h2>
+        <!-- Tempo control positioned in upper right below header -->
+        <div class="tempo-control disabled" id="tempoControl">
+          <div class="tempo-label">BPM</div>
+          <div class="tempo-knob-container">
+            <svg class="tempo-knob" id="tempoKnob" viewBox="0 0 100 100">
+              <!-- Outer track ring -->
+              <circle class="knob-track" cx="50" cy="50" r="45" />
+              
+              <!-- Tick marks (11 marks for visual reference, positioned around 270° arc) -->
+              <g class="knob-ticks">
+                <!-- Major ticks at min, mid, max -->
+                <line class="knob-tick major" x1="50" y1="8" x2="50" y2="14" transform="rotate(-135 50 50)" />
+                <line class="knob-tick major" x1="50" y1="8" x2="50" y2="14" transform="rotate(0 50 50)" />
+                <line class="knob-tick major" x1="50" y1="8" x2="50" y2="14" transform="rotate(135 50 50)" />
+                <!-- Minor ticks -->
+                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-108 50 50)" />
+                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-81 50 50)" />
+                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-54 50 50)" />
+                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-27 50 50)" />
+                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(27 50 50)" />
+                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(54 50 50)" />
+                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(81 50 50)" />
+                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(108 50 50)" />
+              </g>
+              
+              <!-- Inner circle (grippable area) -->
+              <circle class="knob-inner" cx="50" cy="50" r="35" />
+              
+              <!-- Indicator line (rotates based on BPM) -->
+              <g class="knob-indicator-group">
+                <line class="knob-indicator" x1="50" y1="50" x2="50" y2="22" />
+              </g>
+              
+              <!-- Center dot -->
+              <circle class="knob-center" cx="50" cy="50" r="4" />
+            </svg>
+          </div>
+          <div class="tempo-adjust">
+            <button class="btn-tempo-adjust" id="tempoDownBtn" disabled>-</button>
+            <div class="tempo-value" id="tempoDisplay">---</div>
+            <button class="btn-tempo-adjust" id="tempoUpBtn" disabled>+</button>
+          </div>
+          <button class="btn-tap" id="tapTempoBtn" disabled>TAP</button>
+        </div>
         <div class="data-item">
           <div class="data-label">State:</div>
           <div class="data-value" id="state">-</div>
@@ -260,6 +304,10 @@ import Layout from "../layouts/Layout.astro";
     subscribeTransportPanel,
     handlePlayButtonClick,
   } from "../lib/transportControl";
+  import {
+    initTempoControl,
+    subscribeTempoControl,
+  } from "../lib/tempoControl";
 
   // PWA Install handling
   let deferredPrompt: BeforeInstallPromptEvent | null = null;
@@ -286,6 +334,10 @@ import Layout from "../layouts/Layout.astro";
     // Initialize transport panel
     initTransportPanel();
     subscribeTransportPanel();
+
+    // Initialize tempo control
+    initTempoControl();
+    subscribeTempoControl();
 
     // Bind button click handlers
     const connectBtn = document.getElementById("connectBtn");

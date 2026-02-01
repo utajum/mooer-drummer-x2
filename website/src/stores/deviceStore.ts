@@ -2,7 +2,17 @@
 // Manages WebHID device state
 
 import { createStore } from "zustand/vanilla";
-import { NUM_BANKS, NUM_SLOTS, GENRES, TIME_SIGNATURES } from "../lib/config";
+import {
+  NUM_BANKS,
+  NUM_SLOTS,
+  GENRES,
+  TIME_SIGNATURES,
+  createSettingsPacket,
+  createStateRequestPacket,
+  CMD_MODE_BPM,
+  MIN_BPM,
+  MAX_BPM,
+} from "../lib/config";
 
 export type DeviceState = "RUNNING" | "STOPPED" | null;
 
@@ -29,6 +39,7 @@ export interface DeviceStoreState {
 
   // BPM and timing
   currentBpm: number | null;
+  targetBpm: number | null; // User-requested BPM (for UI controls)
   beatPosition: number | null;
   maxBeatPosition: number;
 
@@ -64,6 +75,7 @@ export interface DeviceStoreActions {
   setState: (state: DeviceState) => void;
   setIsPlaying: (isPlaying: boolean) => void;
   setBpm: (bpm: number) => void;
+  setTargetBpm: (bpm: number) => void; // Central BPM change from UI
   setBeatPosition: (position: number) => void;
   setMaxBeatPosition: (max: number) => void;
 
@@ -121,6 +133,7 @@ const initialState: DeviceStoreState = {
   connectionComplete: false,
   isPlaying: false,
   currentBpm: null,
+  targetBpm: null,
   beatPosition: null,
   maxBeatPosition: 0,
   currentGenre: null,
@@ -157,6 +170,30 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
     setIsPlaying: (isPlaying) => set({ isPlaying }),
 
     setBpm: (currentBpm) => set({ currentBpm }),
+
+    setTargetBpm: async (bpm) => {
+      const state = get();
+      if (!state.device || !state.device.opened) return;
+
+      // Clamp BPM to valid range using config constants
+      const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpm)));
+
+      // Update target immediately for UI responsiveness
+      set({ targetBpm: clampedBpm });
+
+      try {
+        // Send BPM change to device
+        const packet = createSettingsPacket(CMD_MODE_BPM, [clampedBpm, 0x00]);
+        await state.device.sendReport(0, packet);
+
+        // Wait for device to process, then request state update so UI reflects actual device state
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const statePacket = createStateRequestPacket();
+        await state.device.sendReport(0, statePacket);
+      } catch (err) {
+        console.error("BPM send error:", err);
+      }
+    },
 
     setBeatPosition: (beatPosition) =>
       set((state) => {
@@ -217,12 +254,13 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     setSlot: (currentSlot) => set({ currentSlot }),
 
-    setBankSlot: (bank, slot) => set({ 
-      currentBank: bank, 
-      currentSlot: slot,
-      selectedBank: bank,
-      selectedSlot: slot,
-    }),
+    setBankSlot: (bank, slot) =>
+      set({
+        currentBank: bank,
+        currentSlot: slot,
+        selectedBank: bank,
+        selectedSlot: slot,
+      }),
 
     setSlotInfo: (bank, slot, info) => {
       const state = get();

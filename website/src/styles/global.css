@@ -1373,3 +1373,290 @@ button:hover::before {
     font-size: 18px;
   }
 }
+
+/* =====================================================
+   TEMPO CONTROL - Cyberpunk Potentiometer
+   ===================================================== */
+
+/* Panel that contains tempo control needs relative positioning */
+.panel-with-tempo {
+  position: relative;
+}
+
+/* Tempo control container - fixed in upper right below header */
+.tempo-control {
+  position: absolute;
+  top: 60px; /* Below the h2 header line */
+  right: 15px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  user-select: none;
+  transition: opacity 0.3s ease;
+  z-index: 5;
+}
+
+.tempo-control.disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* BPM label above knob */
+.tempo-label {
+  font-size: 9px;
+  color: var(--neon-violet);
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  text-shadow: 0 0 5px rgba(157, 78, 221, 0.5);
+}
+
+/* Knob container with glow effect */
+.tempo-knob-container {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  cursor: ns-resize;
+}
+
+/* Outer glow ring */
+.tempo-knob-container::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  right: -3px;
+  bottom: -3px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 225deg,
+    transparent 0deg,
+    var(--neon-violet) 45deg,
+    var(--neon-magenta) 135deg,
+    var(--neon-cyan) 225deg,
+    transparent 270deg
+  );
+  opacity: 0.5;
+  filter: blur(3px);
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+
+.tempo-knob-container:hover::before,
+.tempo-control:not(.disabled) .tempo-knob-container:active::before {
+  opacity: 0.8;
+}
+
+/* SVG Knob */
+.tempo-knob {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  z-index: 1;
+  --knob-rotation: 0deg;
+}
+
+/* Knob outer track */
+.knob-track {
+  fill: none;
+  stroke: var(--panel-border);
+  stroke-width: 3;
+  filter: drop-shadow(0 0 3px rgba(157, 78, 221, 0.3));
+}
+
+/* Knob inner circle (the grippable part) */
+.knob-inner {
+  fill: rgba(10, 0, 21, 0.95);
+  stroke: var(--neon-violet);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 5px rgba(157, 78, 221, 0.4));
+  transition: stroke 0.2s ease, filter 0.2s ease;
+}
+
+.tempo-knob:hover .knob-inner,
+.tempo-knob.dragging .knob-inner {
+  stroke: var(--neon-cyan);
+  filter: drop-shadow(0 0 8px rgba(0, 255, 255, 0.5));
+}
+
+/* Tick marks around the knob */
+.knob-tick {
+  stroke: var(--neon-violet);
+  stroke-width: 1.5;
+  opacity: 0.5;
+}
+
+.knob-tick.major {
+  stroke-width: 2;
+  opacity: 0.8;
+}
+
+/* Indicator line (rotates with BPM) */
+.knob-indicator-group {
+  transform-origin: 50px 50px;
+  transform: rotate(var(--knob-rotation));
+  transition: transform 0.1s ease-out;
+}
+
+.tempo-knob.dragging .knob-indicator-group {
+  transition: none;
+}
+
+.knob-indicator {
+  stroke: var(--neon-cyan);
+  stroke-width: 3;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px var(--neon-cyan)) drop-shadow(0 0 8px rgba(0, 255, 255, 0.5));
+}
+
+/* Center dot */
+.knob-center {
+  fill: var(--neon-violet);
+  filter: drop-shadow(0 0 3px var(--neon-violet));
+}
+
+/* Digital BPM display */
+.tempo-value {
+  font-family: "Courier New", monospace;
+  font-size: 16px;
+  font-weight: bold;
+  color: var(--neon-yellow);
+  text-shadow:
+    0 0 5px var(--neon-yellow),
+    0 0 10px rgba(249, 240, 2, 0.5);
+  min-width: 45px;
+  text-align: center;
+  letter-spacing: 1px;
+}
+
+.tempo-value.pulse {
+  animation: tempo-pulse 0.15s ease-out;
+}
+
+@keyframes tempo-pulse {
+  0% {
+    transform: scale(1);
+    text-shadow:
+      0 0 5px var(--neon-yellow),
+      0 0 10px rgba(249, 240, 2, 0.5);
+  }
+  50% {
+    transform: scale(1.1);
+    text-shadow:
+      0 0 10px var(--neon-yellow),
+      0 0 20px var(--neon-yellow),
+      0 0 30px rgba(249, 240, 2, 0.8);
+  }
+  100% {
+    transform: scale(1);
+    text-shadow:
+      0 0 5px var(--neon-yellow),
+      0 0 10px rgba(249, 240, 2, 0.5);
+  }
+}
+
+/* Tempo adjust container with +/- buttons */
+.tempo-adjust {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* +/- buttons */
+.btn-tempo-adjust {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: bold;
+  line-height: 1;
+  border: 1px solid var(--neon-magenta);
+  color: var(--neon-magenta);
+  background: transparent;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  box-shadow: 0 0 3px rgba(255, 0, 255, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-tempo-adjust:hover:not(:disabled) {
+  background: rgba(255, 0, 255, 0.15);
+  box-shadow:
+    0 0 5px var(--neon-magenta),
+    0 0 10px rgba(255, 0, 255, 0.4);
+}
+
+.btn-tempo-adjust:active:not(:disabled) {
+  transform: scale(0.95);
+  background: rgba(255, 0, 255, 0.25);
+}
+
+.btn-tempo-adjust:disabled {
+  border-color: #444;
+  color: #444;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* TAP button */
+.btn-tap {
+  padding: 4px 10px;
+  font-size: 9px;
+  letter-spacing: 1px;
+  border: 1px solid var(--neon-cyan);
+  color: var(--neon-cyan);
+  background: transparent;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  box-shadow: 0 0 3px rgba(0, 255, 255, 0.3);
+}
+
+.btn-tap:hover:not(:disabled) {
+  background: rgba(0, 255, 255, 0.1);
+  box-shadow:
+    0 0 5px var(--neon-cyan),
+    0 0 10px rgba(0, 255, 255, 0.3);
+}
+
+.btn-tap:disabled {
+  border-color: #444;
+  color: #444;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.btn-tap.tapped {
+  background: rgba(0, 255, 255, 0.3);
+  box-shadow:
+    0 0 10px var(--neon-cyan),
+    0 0 20px var(--neon-cyan),
+    inset 0 0 10px rgba(0, 255, 255, 0.2);
+}
+
+/* Responsive adjustments for tempo control */
+@media (max-width: 768px) {
+  .tempo-control {
+    position: static;
+    flex-direction: row;
+    gap: 10px;
+    width: 100%;
+    justify-content: flex-start;
+    margin-bottom: 15px;
+  }
+
+  .tempo-knob-container {
+    width: 50px;
+    height: 50px;
+  }
+
+  .tempo-value {
+    font-size: 18px;
+  }
+
+  .btn-tap {
+    padding: 6px 12px;
+    font-size: 10px;
+  }
+}

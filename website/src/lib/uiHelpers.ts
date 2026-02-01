@@ -249,7 +249,9 @@ export function initUISubscriptions(): void {
 
     // Update play button enabled state based on connection
     if (state.device !== prevState.device) {
-      const playBtn = document.getElementById("playPauseBtn") as HTMLButtonElement;
+      const playBtn = document.getElementById(
+        "playPauseBtn"
+      ) as HTMLButtonElement;
       if (playBtn) {
         playBtn.disabled = !state.device || !state.device.opened;
       }

@@ -4,12 +4,12 @@
 import { deviceStore, getDeviceState } from "../stores/deviceStore";
 import { getMidiState } from "../stores/midiStore";
 import { 
-  createRequestPacket, 
+  createConnectPacket,
+  createStateRequestPacket,
   createSettingsPacket, 
   createPlayStopPacket,
   CMD_MODE_BANK_SLOT,
   CMD_MODE_PATTERN,
-  CMD_MODE_BPM,
 } from "./config";
 import { handleInputReport } from "./packetHandlers";
 import { addOutput, updateStatus, clearDeviceInfo } from "./uiHelpers";
@@ -180,7 +180,7 @@ async function sendConnectRequest(): Promise<void> {
   const state = getDeviceState();
   if (!state.device) return;
 
-  const packet = createRequestPacket(0x01, [0x00, 0x00, 0xc8, 0xcf]);
+  const packet = createConnectPacket();
   try {
     await state.device.sendReport(0, packet);
     addOutput("Sent CONNECT request (Type 0x01)", "SENT");
@@ -198,7 +198,7 @@ export async function sendStateRequest(): Promise<void> {
   const state = getDeviceState();
   if (!state.device) return;
 
-  const packet = createRequestPacket(0x02, [0x00, 0x90, 0x00, 0x0a, 0x7c]);
+  const packet = createStateRequestPacket();
   try {
     await state.device.sendReport(0, packet);
     addOutput("Sent STATE request (Type 0x02)", "SENT");
@@ -258,26 +258,11 @@ export async function sendPatternChange(genre: number, pattern: number): Promise
 
 /**
  * Send BPM change command (Type 0x03, Mode 0x96)
- * @param bpm - BPM value (40-260)
+ * Uses the centralized store action for consistency
+ * @param bpm - BPM value (40-255)
  */
-export async function sendBpmChange(bpm: number): Promise<void> {
-  const state = getDeviceState();
-  if (!state.device || !state.device.opened) {
-    addOutput("Device not connected", "ERROR");
-    return;
-  }
-
-  // Clamp BPM to valid range
-  const clampedBpm = Math.max(40, Math.min(260, bpm));
-  
-  const packet = createSettingsPacket(CMD_MODE_BPM, [clampedBpm]);
-  try {
-    await state.device.sendReport(0, packet);
-    addOutput(`Sent BPM change: ${clampedBpm}`, "SENT");
-  } catch (error) {
-    const err = error as Error;
-    addOutput(`Send error: ${err.message}`, "ERROR");
-  }
+export function sendBpmChange(bpm: number): void {
+  deviceStore.getState().setTargetBpm(bpm);
 }
 
 /**

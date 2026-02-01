@@ -192,16 +192,26 @@ export const STATE_RUNNING = 0x95;
 export const STATE_BPM_CHANGE = 0x96;
 export const STATE_GENRE_PATTERN = 0x93;
 export const STATE_BANK_CHANGE = 0x91;
+export const STATE_BAR_LENGTH = 0x97; // Bar length / time signature update
+
+// Beat position resolution (subdivisions per beat)
+// Formula: maxBeatPosition = barLength × beatsPerBar × BEAT_RESOLUTION
+// Example: 4-bar 4/4 pattern = 4 × 4 × 3 = 48
+export const BEAT_RESOLUTION = 3;
 
 // Command modes (for sending to device)
-export const CMD_MODE_BANK_SLOT = 0x91;     // Select bank/slot
-export const CMD_MODE_PLAY_STOP = 0x92;     // Play/Stop control
-export const CMD_MODE_PATTERN = 0x93;       // Change pattern for current slot
-export const CMD_MODE_BPM = 0x96;           // Change tempo
+export const CMD_MODE_BANK_SLOT = 0x91; // Select bank/slot
+export const CMD_MODE_PLAY_STOP = 0x92; // Play/Stop control
+export const CMD_MODE_PATTERN = 0x93; // Change pattern for current slot
+export const CMD_MODE_BPM = 0x96; // Change tempo
 
 // Play/Stop command bytes
 export const CMD_PLAY = 0x01;
 export const CMD_STOP = 0x00;
+
+// BPM constraints (40-255 to avoid wrap-around issues with single byte)
+export const MIN_BPM = 10;
+export const MAX_BPM = 255;
 
 // Grid dimensions
 export const NUM_BANKS = 7;
@@ -233,9 +243,36 @@ export function getGenreName(genreNum: number | null): string {
 }
 
 /**
+ * Get beats per bar from time signature string
+ * @param timeSig - Time signature string like "4/4", "3/4", "6/8"
+ * @returns Number of beats per bar (numerator of time signature)
+ */
+export function getBeatsPerBar(timeSig: string): number {
+  const match = timeSig.match(/^(\d+)\//);
+  if (match) {
+    return parseInt(match[1], 10);
+  }
+  return 4; // Default to 4/4
+}
+
+/**
+ * Calculate max beat position for a pattern
+ * @param barLength - Number of bars in the pattern (1, 2, 4, or 8)
+ * @param timeSig - Time signature string like "4/4"
+ * @returns Maximum beat position value
+ */
+export function calculateMaxBeatPosition(
+  barLength: number,
+  timeSig: string
+): number {
+  const beatsPerBar = getBeatsPerBar(timeSig);
+  return barLength * beatsPerBar * BEAT_RESOLUTION;
+}
+
+/**
  * Calculate CRC-16/GENIBUS checksum for DRUMMER X2 commands
  * Algorithm: poly=0x1021, init=0x0000, xor_out=0xFFFF, no reflection
- * 
+ *
  * @param data - Array of bytes to calculate CRC over
  * @returns 16-bit CRC value
  */
@@ -255,25 +292,78 @@ export function calculateCRC16(data: number[]): number {
 }
 
 /**
- * Create a 64-byte request packet for the DRUMMER X2
+ * Internal: Create a 64-byte packet with magic header and type
+ * Not exported - use the dedicated packet creation functions instead
  */
-export function createRequestPacket(type: number, data?: number[]): Uint8Array {
+function buildPacket(type: number, data: number[]): Uint8Array {
   const packet = new Uint8Array(64);
   packet[0] = 0xaa; // Magic byte 1
   packet[1] = 0x55; // Magic byte 2
   packet[2] = type; // Packet type
-  if (data) {
-    for (let i = 0; i < data.length && i + 3 < 64; i++) {
-      packet[3 + i] = data[i];
-    }
+  for (let i = 0; i < data.length && i + 3 < 64; i++) {
+    packet[3 + i] = data[i];
   }
   return packet;
 }
 
 /**
- * Create a Type 0x03 settings command packet with CRC checksum
- * Structure: aa 55 03 00 <mode> <param1> <param2> <crc_hi> <crc_lo>
+ * Create a Type 0x01 Connect Request packet
+ * Used for initial connection to query device info and trigger state dump
+ * Structure: AA 55 01 00 00 C8 CF 00 ... (64 bytes)
+ */
+export function createConnectPacket(): Uint8Array {
+  return buildPacket(0x01, [0x00, 0x00, 0xc8, 0xcf]);
+}
+
+/**
+ * Create a Type 0x02 State Request packet
+ * Requests full device state dump (BPM, genre, pattern, bank, time signature)
+ * Structure: AA 55 02 00 90 00 0A 7C 00 ... (64 bytes)
+ */
+export function createStateRequestPacket(): Uint8Array {
+  return buildPacket(0x02, [0x00, 0x90, 0x00, 0x0a, 0x7c]);
+}
+
+/**
+ * Create a Type 0x02 Play/Stop control packet
+ * Structure: AA 55 02 00 92 <play/stop> <extra bytes>
+ */
+export function createPlayStopPacket(isPlay: boolean): Uint8Array {
+  if (isPlay) {
+    // Play packet: AA 55 02 00 92 01 7C 3F 00 00 00 00
+    return buildPacket(0x02, [
+      0x00,
+      CMD_MODE_PLAY_STOP,
+      CMD_PLAY,
+      0x7c,
+      0x3f,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+    ]);
+  } else {
+    // Stop packet: AA 55 02 00 92 00 6C 1E 10 3D DB 68
+    return buildPacket(0x02, [
+      0x00,
+      CMD_MODE_PLAY_STOP,
+      CMD_STOP,
+      0x6c,
+      0x1e,
+      0x10,
+      0x3d,
+      0xdb,
+      0x68,
+    ]);
+  }
+}
+
+/**
+ * Create a Type 0x03 Settings Command packet with CRC checksum
+ * Structure: AA 55 03 00 <mode> <param1> <param2> <crc_hi> <crc_lo>
  * CRC is calculated over: [0x03, 0x00, mode, param1, param2, ...]
+ * 
+ * IMPORTANT: Requires valid CRC-16/GENIBUS checksum!
  */
 export function createSettingsPacket(mode: number, params: number[]): Uint8Array {
   // Data to calculate CRC over: packet type (0x03) + 0x00 + mode + params
@@ -281,21 +371,7 @@ export function createSettingsPacket(mode: number, params: number[]): Uint8Array
   const crc = calculateCRC16(crcData);
   const crcHi = (crc >> 8) & 0xff;
   const crcLo = crc & 0xff;
-  
-  // Build packet: 0x00, mode, params..., crc_hi, crc_lo
-  return createRequestPacket(0x03, [0x00, mode, ...params, crcHi, crcLo]);
-}
 
-/**
- * Create a Type 0x02 control command packet (for play/stop)
- * Structure: aa 55 02 00 92 <play/stop> <extra bytes>
- */
-export function createPlayStopPacket(isPlay: boolean): Uint8Array {
-  if (isPlay) {
-    // Play packet: aa 55 02 00 92 01 7c 3f 00 00 00 00
-    return createRequestPacket(0x02, [0x00, CMD_MODE_PLAY_STOP, CMD_PLAY, 0x7c, 0x3f, 0x00, 0x00, 0x00, 0x00]);
-  } else {
-    // Stop packet: aa 55 02 00 92 00 6c 1e 10 3d db 68
-    return createRequestPacket(0x02, [0x00, CMD_MODE_PLAY_STOP, CMD_STOP, 0x6c, 0x1e, 0x10, 0x3d, 0xdb, 0x68]);
-  }
+  // Build packet: 0x00, mode, params..., crc_hi, crc_lo
+  return buildPacket(0x03, [0x00, mode, ...params, crcHi, crcLo]);
 }
