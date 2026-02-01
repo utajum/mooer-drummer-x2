@@ -118,6 +118,7 @@ function handleStatusPacket(packet: Uint8Array): void {
     }
   } else {
     // After init complete: handle actual state changes
+    // STOPPED state (0x92) is always trusted
     if (stateByte === STATE_STOPPED && state.currentState === "RUNNING") {
       deviceStore.getState().setState("STOPPED");
       deviceStore.getState().setPlayingBankSlot(null, null);
@@ -127,6 +128,16 @@ function handleStatusPacket(packet: Uint8Array): void {
       stateByte === STATE_RUNNING &&
       state.currentState === "STOPPED"
     ) {
+      // RUNNING state (0x95) requires beat position verification
+      // When truly playing, beat position advances. Stale packets have beatPos=0
+      const prevBeatPos = state.beatPosition ?? 0;
+      const isReallyPlaying = beatPos > 0 || beatPos > prevBeatPos;
+      
+      if (!isReallyPlaying) {
+        // Stale 0x95 packet with beatPos=0, ignore it
+        return;
+      }
+      
       deviceStore.getState().setState("RUNNING");
       // Set the playing slot to the currently selected slot
       if (state.selectedBank !== null && state.selectedSlot !== null) {
