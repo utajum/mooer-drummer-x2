@@ -9,21 +9,18 @@ import {
   createSettingsPacket,
   createPlayStopPacket,
   createBankSlotPacket,
-  CMD_MODE_BANK_SLOT,
   CMD_MODE_PATTERN,
-  NUM_BANKS,
-  NUM_SLOTS,
 } from "./config";
 import {
   handleInputReport,
-  setEnumerationMode,
-  resetPatternDataBuffer,
+  resetSlotGridBuffer,
 } from "./packetHandlers";
 import { addOutput, updateStatus, clearDeviceInfo } from "./uiHelpers";
 import { syncDrummerToMIDI } from "./midiSync";
 
-// Enumeration delay between slot queries (ms)
-const ENUMERATION_DELAY = 80;
+// NOTE: Slot enumeration is no longer needed!
+// Type 0x69 packet contains the complete slot grid (77 slots) in one response.
+// This was discovered on 2026-02-02 by analyzing USB captures.
 
 /**
  * Request device list and connect to previously permitted devices
@@ -123,30 +120,34 @@ export async function connectToDevice(
     // Send state request (Type 0x02)
     await sendStateRequest();
 
-    // Mark connection complete after init packets have been processed
-    setTimeout(() => {
-      deviceStore.getState().setConnectionComplete(true);
-      addOutput("Connection initialization complete", "INFO");
+      // Mark connection complete after init packets have been processed
+      // The Type 0x69 packet contains the complete slot grid, no enumeration needed!
+      setTimeout(() => {
+        deviceStore.getState().setConnectionComplete(true);
+        addOutput("Connection initialization complete", "INFO");
 
-      const state = getDeviceState();
-      const midiState = getMidiState();
+        const state = getDeviceState();
+        const midiState = getMidiState();
 
-      // If drummer is already running when connection completes, trigger sync
-      if (
-        state.currentState === "RUNNING" &&
-        state.currentBpm &&
-        midiState.selectedOutput
-      ) {
-        addOutput(
-          "Drummer already running - initiating MIDI sync",
-          "MIDI_INFO"
-        );
-        syncDrummerToMIDI();
-      }
+        // If drummer is already running when connection completes, trigger sync
+        if (
+          state.currentState === "RUNNING" &&
+          state.currentBpm &&
+          midiState.selectedOutput
+        ) {
+          addOutput(
+            "Drummer already running - initiating MIDI sync",
+            "MIDI_INFO"
+          );
+          syncDrummerToMIDI();
+        }
 
-      // Start background slot enumeration to populate the grid
-      startBackgroundEnumeration();
-    }, 500);
+        // Slot grid is automatically loaded from Type 0x69 packet - no enumeration needed!
+        // Check if grid was loaded
+        if (state.enumerationState === "complete") {
+          addOutput("Slot grid loaded from device (77 slots)", "SUCCESS");
+        }
+      }, 500);
   } catch (error) {
     const err = error as Error;
     addOutput(`Connection error: ${err.message}`, "ERROR");
@@ -162,10 +163,9 @@ export async function disconnectDevice(): Promise<void> {
     const state = getDeviceState();
     const device = state.device;
 
-    // Stop any ongoing enumeration
-    setEnumerationMode(false);
+    // Reset slot grid buffer
     deviceStore.getState().setEnumerationState("idle");
-    resetPatternDataBuffer();
+    resetSlotGridBuffer();
 
     if (device && device.opened) {
       device.removeEventListener("inputreport", handleInputReport);
@@ -342,96 +342,21 @@ export async function sendStopCommand(): Promise<void> {
 }
 
 /**
- * Enumerate all 77 slots (11 banks × 7 slots) in the background
- * This queries each slot to get its genre/pattern/tempo assignment
- * and populates the slot grid in the store.
- *
- * This function runs in the background and doesn't block the UI.
- * Progress can be tracked via deviceStore.enumerationProgress
+ * NOTE: Slot enumeration is no longer needed!
+ * 
+ * DISCOVERY (2026-02-02): The Type 0x69 packet contains the COMPLETE slot grid
+ * with all 77 slots (11 banks × 7 slots) in bank-major order.
+ * 
+ * Each 8-byte record contains:
+ * - Bar length
+ * - Genre index
+ * - Pattern index
+ * - Time signature
+ * - Tempo
+ * 
+ * The grid is automatically populated when the device responds to the
+ * state request (Type 0x02 mode 0x90) on connection.
+ * 
+ * This eliminates the need to query each slot individually (which took ~8 seconds).
+ * Now the entire grid loads instantly from a single response!
  */
-export async function enumerateAllSlots(): Promise<void> {
-  const state = getDeviceState();
-  if (!state.device || !state.device.opened) {
-    addOutput("Cannot enumerate slots: device not connected", "ERROR");
-    return;
-  }
-
-  // Don't enumerate if already running or if device is playing
-  if (state.enumerationState === "running") {
-    addOutput("Slot enumeration already in progress", "INFO");
-    return;
-  }
-
-  // Save current position to restore later
-  const originalBank = state.currentBank;
-  const originalSlot = state.currentSlot;
-
-  addOutput("Starting background slot enumeration (77 slots)...", "INFO");
-
-  // Reset and initialize enumeration state
-  deviceStore.getState().setEnumerationState("running");
-  deviceStore.getState().setEnumerationProgress(0);
-  deviceStore.getState().initializeSlotGrid();
-  setEnumerationMode(true);
-
-  try {
-    // Query each slot
-    for (let bank = 0; bank < NUM_BANKS; bank++) {
-      for (let slot = 0; slot < NUM_SLOTS; slot++) {
-        // Check if device is still connected
-        const currentState = getDeviceState();
-        if (!currentState.device || !currentState.device.opened) {
-          throw new Error("Device disconnected during enumeration");
-        }
-
-        // Send bank/slot change packet
-        const packet = createBankSlotPacket(bank, slot);
-        await currentState.device.sendReport(0, packet as BufferSource);
-
-        // Wait for device to respond with slot info
-        await new Promise((resolve) => setTimeout(resolve, ENUMERATION_DELAY));
-      }
-    }
-
-    // Enumeration complete
-    deviceStore.getState().setEnumerationState("complete");
-    setEnumerationMode(false);
-    addOutput(
-      `Slot enumeration complete (${NUM_BANKS * NUM_SLOTS} slots queried)`,
-      "SUCCESS"
-    );
-
-    // Restore original position (if we had one)
-    if (originalBank !== null && originalSlot !== null) {
-      addOutput(
-        `Restoring original position: Bank ${originalBank + 1}, Slot ${originalSlot + 1}`,
-        "INFO"
-      );
-      const restorePacket = createBankSlotPacket(originalBank, originalSlot);
-      const currentState = getDeviceState();
-      if (currentState.device && currentState.device.opened) {
-        await currentState.device.sendReport(0, restorePacket as BufferSource);
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        await sendStateRequest();
-      }
-    }
-  } catch (error) {
-    const err = error as Error;
-    deviceStore.getState().setEnumerationState("error");
-    setEnumerationMode(false);
-    addOutput(`Slot enumeration error: ${err.message}`, "ERROR");
-  }
-}
-
-/**
- * Start slot enumeration in the background after connection
- * This is called automatically after connection is complete
- */
-export function startBackgroundEnumeration(): void {
-  // Use setTimeout to not block the connection flow
-  setTimeout(() => {
-    enumerateAllSlots().catch((err) => {
-      console.error("Background enumeration error:", err);
-    });
-  }, 1); // Wait 1 second after connection before starting enumeration
-}

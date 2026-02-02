@@ -255,7 +255,7 @@ export function updateSlotProgress(bankIdx: number, slotIdx: number, progress: n
 }
 
 /**
- * Update slot info display
+ * Update slot info display for a single slot
  */
 export function updateSlotInfo(bankIdx: number, slotIdx: number, info: SlotInfo): void {
   const patternEl = document.getElementById(`slot-pattern-${bankIdx}-${slotIdx}`);
@@ -267,6 +267,27 @@ export function updateSlotInfo(bankIdx: number, slotIdx: number, info: SlotInfo)
   if (timeSigEl) {
     timeSigEl.textContent = info.timeSig;
   }
+}
+
+/**
+ * Update ALL slot displays from the slot grid
+ * Called when the full grid is loaded from Type 0x69 packet
+ */
+export function updateAllSlotDisplays(): void {
+  const state = getDeviceState();
+  
+  let updatedCount = 0;
+  for (let bankIdx = 0; bankIdx < NUM_BANKS; bankIdx++) {
+    for (let slotIdx = 0; slotIdx < NUM_SLOTS; slotIdx++) {
+      const info = state.slotGrid[bankIdx]?.[slotIdx];
+      if (info && info.isLoaded) {
+        updateSlotInfo(bankIdx, slotIdx, info);
+        updatedCount++;
+      }
+    }
+  }
+  
+  addOutput(`Updated ${updatedCount} slot displays from grid data`, "INFO");
 }
 
 /**
@@ -382,8 +403,13 @@ export function subscribeTransportPanel(): void {
       updateBankSelection(state.currentBank);
     }
     
-    // Slot grid info changed - update the specific slot display
-    // Don't re-render entire grid, just update changed slots
+    // Slot grid fully loaded from Type 0x69 - update ALL slot displays
+    if (state.enumerationState === "complete" && prevState.enumerationState !== "complete") {
+      addOutput(`Slot grid enumeration complete, updating all displays...`, "INFO");
+      updateAllSlotDisplays();
+    }
+    
+    // Slot grid info changed for current slot - update just that slot
     if (state.slotGrid !== prevState.slotGrid && state.currentBank !== null && state.currentSlot !== null) {
       const info = state.slotGrid[state.currentBank]?.[state.currentSlot];
       if (info) {

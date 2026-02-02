@@ -1,8 +1,8 @@
 # MOOER DRUMMER X2 - USB HID Protocol Documentation
 
-**Version**: 1.1  
+**Version**: 1.3  
 **Date**: February 2, 2026  
-**Status**: Reverse-engineered protocol (unofficial) - 11 banks confirmed, tempo mode status decoded!
+**Status**: Reverse-engineered protocol (unofficial) - Complete slot grid in Type 0x69!
 
 ---
 
@@ -262,21 +262,21 @@ AA 55 31 00 00 64 72 75 6D 6D 65 72 20 78 32 00 ...
 
 ---
 
-#### Type `0x69` - Extended Status Response (Pattern Metadata)
+#### Type `0x69` - Extended Status Response (COMPLETE SLOT GRID!)
 
-**Purpose**: Extended status information containing pattern metadata. Sent in response to Type 0x02 request.
+**Purpose**: Extended status information containing **the complete 77-slot grid data**. Sent in response to Type 0x02 state request.
 
-**CORRECTED (v1.1)**: After detailed analysis, this packet contains **per-pattern metadata**, NOT per-slot assignments. The device has 11 genres × 11 patterns = 121 patterns, but each slot can be assigned any pattern. This packet stores the default/configured settings for patterns, not the slot grid.
+**MAJOR DISCOVERY (v1.3)**: This packet contains **ALL 77 slot assignments** (11 banks × 7 slots) in one response! Each slot's genre, pattern, tempo, time signature, and bar length are included.
 
-**Important**: To get the actual genre/pattern assignment for a slot, you must select that slot and read the Type 0x03 (mode 0x93) response. See [Slot Enumeration](#slot-enumeration-for-grid-population) below.
+**This eliminates the need for individual slot enumeration!** The entire grid loads instantly on connection.
 
 **Header Structure**:
 ```
 Offset  0   1   2   3   4   5   6+
         ┌───┬───┬───┬───┬───┬───┬────────────────────
-Bytes   │AA │55 │69 │02 │98 │78 │ Pattern Data (variable)
+Bytes   │AA │55 │69 │02 │98 │78 │ Slot Data (77 × 8 bytes)
         └───┴───┴───┴───┴───┴───┴────────────────────
-Field   │ Magic │Typ│Sub│Mod│BPM│ N × 8-byte records
+Field   │ Magic │Typ│Sub│Mod│BPM│ 77 × 8-byte slot records
 ```
 
 **Header Fields**:
@@ -285,9 +285,9 @@ Field   │ Magic │Typ│Sub│Mod│BPM│ N × 8-byte records
 - **Byte 3**: Subtype (`0x02` observed)
 - **Byte 4**: Mode byte (`0x98` observed)
 - **Byte 5**: Global BPM value (e.g., `0x78` = 120 BPM)
-- **Bytes 6+**: Pattern metadata records (variable count, 8 bytes each)
+- **Bytes 6+**: 77 slot records (8 bytes each = 616 bytes total)
 
-**Pattern Record Structure** (8 bytes each):
+**Slot Record Structure** (8 bytes each):
 ```
 Offset  0   1   2   3   4   5   6   7
         ┌───┬───┬───┬───┬───┬───┬───┬───┐
@@ -304,7 +304,24 @@ Bytes   │00 │BAR│00 │GNR│PTN│TSN│TSD│TMP│
 | 4 | Pattern | Pattern index | `0x00`-`0x0A` (0-10, patterns 1-11) |
 | 5 | TimeSig Num | Time signature numerator | `3`, `4`, `6`, `7` |
 | 6 | TimeSig Denom | Time signature denominator | `4`, `8` |
-| 7 | Tempo | Pattern tempo (BPM) | 40-260 |
+| 7 | Tempo | Slot tempo (BPM) | 40-260 |
+
+**Slot Index Mapping (BANK-MAJOR ORDER)**:
+```
+Record Index = (Bank × 7) + Slot    (0-indexed)
+
+Records  0- 6: Bank  1, Slots 1-7
+Records  7-13: Bank  2, Slots 1-7
+Records 14-20: Bank  3, Slots 1-7
+Records 21-27: Bank  4, Slots 1-7
+Records 28-34: Bank  5, Slots 1-7
+Records 35-41: Bank  6, Slots 1-7
+Records 42-48: Bank  7, Slots 1-7
+Records 49-55: Bank  8, Slots 1-7
+Records 56-62: Bank  9, Slots 1-7
+Records 63-69: Bank 10, Slots 1-7
+Records 70-76: Bank 11, Slots 1-7
+```
 
 **Bar Code Mapping** (confirmed):
 - `0x01` = 2 bars
@@ -312,63 +329,54 @@ Bytes   │00 │BAR│00 │GNR│PTN│TSN│TSD│TMP│
 - `0x04` = 4 bars
 - `0x08` = 8 bars
 
-**Observed Tempo Values**:
-- `0x64` = 100 BPM
-- `0x6E` = 110 BPM
-- `0x7C` = 124 BPM
-- `0x82` = 130 BPM
-- `0x88` = 136 BPM
-- `0x8C` = 140 BPM
-- `0xA0` = 160 BPM
-
-**Example Response** (first pattern record):
+**Example Response** (showing first slot = Bank 1, Slot 1):
 ```hex
 AA 55 69 02 98 78  00 08 00 09 05 04 04 6E ...
-                   ^^^^^^^^^^^^^^^^^^^^^^
-                   Pattern record: bar=8bar, genre=9 (Country), pattern=5, 
-                                   timesig=4/4, tempo=110
+      ^^ ^^ ^^ ^^  ^^^^^^^^^^^^^^^^^^^^^^
+      |  |  |  |   First slot record: bar=8bar, genre=9 (Country), pattern=6, 
+      |  |  |  |                      timesig=4/4, tempo=110
+      |  |  |  Global BPM=120
+      |  |  Mode=0x98
+      |  Subtype=0x02
+      Type=0x69
 ```
 
-**Key Observations**:
-1. Records are **NOT in sequential order** - they appear to be ordered by recent use or internal memory layout
-2. The same (genre, pattern) combination may appear multiple times with different settings (e.g., different tempos)
-3. This data represents **pattern presets/configurations**, not the 77-slot grid assignments
-4. To populate a slot grid UI, use the [Slot Enumeration](#slot-enumeration-for-grid-population) approach
+**Verified Example** (Bank 2, Slot 4 = Record index 10):
+- From capture: Bank 2, Slot 4 contains Funk (genre=1), Pattern 9 (idx=8)
+- Record 10: `00 04 00 01 08 04 04 6E` → Funk Pat-9, 4/4, 110 BPM ✓
 
-**Use Cases for Type 0x69 Data**:
-- Get global BPM (byte 5 of header)
-- Get pattern metadata (tempo, time sig, bar length) for known patterns
-- Cache pattern settings for quick lookup
-
----
-
-### Slot Enumeration for Grid Population
-
-**Problem**: Type 0x69 does NOT provide genre/pattern assignments per slot. To populate a slot grid with all 77 slots' info, you must query each slot individually.
-
-**Solution**: Iterate through all 11 banks × 7 slots, sending bank/slot change commands and collecting the Type 0x03 responses.
-
-**Enumeration Flow**:
-```
-1. Save current bank/slot position
-2. For each bank (0-10):
-     For each slot (0-6):
-       a. Send Type 0x03 (mode 0x91) with bank/slot
-       b. Wait for response packets:
-          - Type 0x03 (mode 0x91): Bank/slot confirmation
-          - Type 0x03 (mode 0x93): Genre/pattern for this slot
-          - Type 0x03 (mode 0x96): BPM for this slot
-          - Type 0x03 (mode 0x97): Time signature for this slot
-       c. Store received data in slot grid
-       d. Small delay (~50-100ms) to avoid overwhelming device
-3. Restore original bank/slot position
+**Implementation (TypeScript)**:
+```typescript
+function parseSlotGrid(data: Uint8Array): SlotInfo[][] {
+  const barCodes: Record<number, number> = {0x01: 2, 0x02: 1, 0x04: 4, 0x08: 8};
+  const grid: SlotInfo[][] = [];
+  
+  // Start after 6-byte header
+  for (let bank = 0; bank < 11; bank++) {
+    const slots: SlotInfo[] = [];
+    for (let slot = 0; slot < 7; slot++) {
+      const idx = 6 + (bank * 7 + slot) * 8;
+      const rec = data.slice(idx, idx + 8);
+      
+      slots.push({
+        barLength: barCodes[rec[1]] ?? 4,
+        genreNum: rec[3],
+        patternNum: rec[4],
+        timeSig: `${rec[5]}/${rec[6]}`,
+        tempo: rec[7],
+      });
+    }
+    grid.push(slots);
+  }
+  return grid;
+}
 ```
 
-**Timing Estimate**: 77 slots × 100ms = ~8 seconds for full enumeration
-
-**Implementation Note**: Run enumeration in background after connection, updating UI progressively as data arrives. Show "Loading..." or progress indicator during enumeration.
-
-**Alternative**: Query slots on-demand when user clicks an unvisited slot in the grid.
+**Key Benefits**:
+1. **Instant grid loading** - No more 8-second enumeration delay
+2. **Single packet** - All 77 slots in one response
+3. **Complete data** - Each slot has genre, pattern, tempo, time sig, bar length
+4. **No position change** - Device doesn't need to switch slots to read grid
 
 ---
 
@@ -1396,7 +1404,18 @@ This documentation is the result of independent reverse engineering for interope
 
 ## Changelog
 
-### v1.2 - 2026-02-02 (Current)
+### v1.3 - 2026-02-02 (Current)
+- **MAJOR DISCOVERY**: Type 0x69 contains the COMPLETE 77-slot grid!
+  - All 77 slots (11 banks × 7 slots) in bank-major order
+  - Each 8-byte record: bar length, genre, pattern, time sig, tempo
+  - Record index = `(bank × 7) + slot` (0-indexed)
+  - **No more enumeration needed!** Grid loads instantly on connect
+- Removed obsolete "Slot Enumeration for Grid Population" section
+- Updated Type 0x69 documentation with complete slot grid format
+- Added TypeScript implementation example for parsing slot grid
+- Web interface now loads all slots instantly instead of ~8 second enumeration
+
+### v1.2 - 2026-02-02
 - **MAJOR DISCOVERY**: Tempo Mode SET command fully decoded!
   - Uses **same packet format** as status: Type 0x02, Mode 0x9A
   - "Write-to-read" pattern: sending status packet WITH a value SETS that value
