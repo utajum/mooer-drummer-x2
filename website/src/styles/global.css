@@ -683,6 +683,8 @@ button:hover::before {
 /* Tempo Mode Display */
 .data-value.mode-global {
   color: var(--neon-cyan);
+  font-size: 1.4em;
+  font-weight: bold;
   text-shadow:
     0 0 5px var(--neon-cyan),
     0 0 10px rgba(0, 255, 255, 0.5);
@@ -690,6 +692,8 @@ button:hover::before {
 
 .data-value.mode-parts {
   color: var(--neon-magenta);
+  font-size: 1.4em;
+  font-weight: bold;
   text-shadow:
     0 0 5px var(--neon-magenta),
     0 0 10px rgba(255, 0, 255, 0.5);
@@ -1653,6 +1657,8 @@ button:hover::before {
 /* Tempo Mode Display Styles */
 .mode-global {
   color: var(--neon-cyan) !important;
+  font-size: 1.4em;
+  font-weight: bold;
   text-shadow:
     0 0 5px var(--neon-cyan),
     0 0 10px rgba(0, 255, 255, 0.5);
@@ -1660,6 +1666,8 @@ button:hover::before {
 
 .mode-parts {
   color: var(--neon-magenta) !important;
+  font-size: 1.4em;
+  font-weight: bold;
   text-shadow:
     0 0 5px var(--neon-magenta),
     0 0 10px rgba(255, 0, 255, 0.5);

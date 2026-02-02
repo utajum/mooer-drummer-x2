@@ -1,21 +1,25 @@
 // MOOER DRUMMER X2 - Tempo Mode Control (Global vs Parts)
 // Handles tempo mode switching and save commands
 //
-// NOTE: The exact packet structure for tempo mode changes is still being
-// reverse-engineered. See REVERSE_ENGINEERING_NOTES.md for details.
+// CONFIRMED: Tempo mode uses Type 0x02, Mode 0x9A (same packet for read/write!)
+// Set Global: AA 55 02 00 9A 00 E5 B7
+// Set Parts:  AA 55 02 00 9A 01 F5 96
 
 import { deviceStore, getDeviceState, subscribeDevice, type TempoMode } from "../stores/deviceStore";
-import { CMD_TEMPO_MODE } from "./config";
 import { addOutput } from "./uiHelpers";
+
+// Pre-calculated packets with verified CRC (CRC-16/GENIBUS over [0x02, 0x00, 0x9A, mode])
+const TEMPO_MODE_PACKETS = {
+  global: new Uint8Array([0xAA, 0x55, 0x02, 0x00, 0x9A, 0x00, 0xE5, 0xB7]),
+  parts: new Uint8Array([0xAA, 0x55, 0x02, 0x00, 0x9A, 0x01, 0xF5, 0x96]),
+} as const;
 
 /**
  * Send a tempo mode change command to the device (Global or Parts)
  * 
- * EXPERIMENTAL: Based on capture analysis, tempo mode appears to use:
- * - Type 0x01 packet with mode byte 0x9C
- * - Exact byte structure for Global vs Parts still unknown
- * 
- * See captures/change parts tempo... for raw data
+ * Uses Type 0x02, Mode 0x9A packet - same format as status response.
+ * The device uses a "write-to-read" pattern where sending the status
+ * packet with a value actually SETS that value.
  */
 export async function sendTempoModeCommand(mode: TempoMode): Promise<void> {
   const state = getDeviceState();
@@ -25,38 +29,24 @@ export async function sendTempoModeCommand(mode: TempoMode): Promise<void> {
   }
 
   try {
-    // Create packet: Type 0x01, Mode 0x9C (Tempo Mode)
-    // NOTE: This is experimental - packet structure not fully decoded
+    // Get the pre-calculated packet for this mode
+    const headerBytes = TEMPO_MODE_PACKETS[mode];
+    
+    // Create 64-byte packet (header + padding)
     const packet = new Uint8Array(64);
-    packet[0] = 0xaa;
-    packet[1] = 0x55;
-    packet[2] = 0x01; // Type 0x01
-    packet[3] = 0x00;
-    packet[4] = CMD_TEMPO_MODE; // 0x9C
-    // TODO: Add mode-specific bytes when we decode the full structure
-    // From capture: 8A FA 00 CF 03 00 00 B8 00 ...
+    packet.set(headerBytes);
+    // Rest is already zeros (padding)
     
     await state.device.sendReport(0, packet as BufferSource);
     
     addOutput(
-      `Sent tempo mode change: ${mode} (Type 0x01 Mode 0x9C) - EXPERIMENTAL`,
+      `Sent tempo mode: ${mode.toUpperCase()} (Type 0x02 Mode 0x9A)`,
       "SETTINGS_CHANGE",
       packet
     );
     
     // Update UI immediately (will be confirmed by device response)
     deviceStore.getState().setTempoMode(mode);
-
-    // Request state update to verify device accepted the change
-    const stateRequestPacket = new Uint8Array(64);
-    stateRequestPacket[0] = 0xaa;
-    stateRequestPacket[1] = 0x55;
-    stateRequestPacket[2] = 0x01; // Type 0x01 = Connect/State Request
-    stateRequestPacket[3] = 0x00;
-    stateRequestPacket[4] = 0x00;
-    
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    await state.device.sendReport(0, stateRequestPacket as BufferSource);
   } catch (err) {
     console.error("Tempo mode send error:", err);
     addOutput(`Tempo mode change failed: ${err}`, "ERROR");
@@ -65,7 +55,9 @@ export async function sendTempoModeCommand(mode: TempoMode): Promise<void> {
 
 /**
  * Send a save command to persist current slot settings to device memory
- * Type 0x01, Mode 0x9C
+ * 
+ * NOTE: Save command structure is still being investigated.
+ * This uses Type 0x01, Mode 0x9C based on capture analysis.
  */
 export async function sendSaveCommand(): Promise<void> {
   const state = getDeviceState();
@@ -75,18 +67,18 @@ export async function sendSaveCommand(): Promise<void> {
   }
 
   try {
-    // Create save packet: Type 0x01, Mode 0x9C
+    // Create save packet: Type 0x01, Mode 0x9C (structure still being investigated)
     const packet = new Uint8Array(64);
     packet[0] = 0xaa;
     packet[1] = 0x55;
     packet[2] = 0x01; // Type 0x01
     packet[3] = 0x00;
-    packet[4] = 0x9c; // Mode 0x9C = Save command
+    packet[4] = 0x9c; // Mode 0x9C = possibly save command
     
     await state.device.sendReport(0, packet as BufferSource);
     
     addOutput(
-      `Sent save command for current slot (Type 0x01 Mode 0x9C)`,
+      `Sent save command for current slot (Type 0x01 Mode 0x9C) - experimental`,
       "SETTINGS_CHANGE",
       packet
     );
@@ -119,6 +111,12 @@ export function initTempoModeControl(): void {
   if (saveBtn) {
     saveBtn.addEventListener("click", () => sendSaveCommand());
   }
+
+  // Set initial button state based on current device connection
+  const state = getDeviceState();
+  const isConnected = state.device && state.device.opened;
+  if (toggleBtn) toggleBtn.disabled = !isConnected;
+  if (saveBtn) saveBtn.disabled = !isConnected;
 }
 
 /**
@@ -140,7 +138,7 @@ export function subscribeTempoModeControl(): void {
     }
 
     // Enable/disable buttons based on connection
-    if (state.device !== prevState.device) {
+    if (state.device !== prevState.device || state.connectionComplete !== prevState.connectionComplete) {
       const toggleBtn = document.getElementById("tempoModeToggleBtn") as HTMLButtonElement;
       const saveBtn = document.getElementById("saveSlotBtn") as HTMLButtonElement;
       

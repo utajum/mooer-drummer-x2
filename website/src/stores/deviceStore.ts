@@ -228,7 +228,7 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     setIsPlaying: (isPlaying) => set({ isPlaying }),
 
-    setBpm: (currentBpm) => set({ currentBpm }),
+    setBpm: (currentBpm) => set({ currentBpm, targetBpm: null }), // Clear targetBpm when device reports actual BPM
 
     setTargetBpm: async (bpm) => {
       const state = get();

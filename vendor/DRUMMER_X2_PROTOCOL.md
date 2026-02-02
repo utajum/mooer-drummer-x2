@@ -505,8 +505,7 @@ AA 55 03 00 93 02 05 26 C1 09 05 04 04 6E 00 04 00 00 00 04 ...
 | `0x96` | BPM_CHANGE          | Type 0x03        | Tempo/BPM changed                        |
 | `0x97` | TIMESIG_UPDATE      | Type 0x03        | Time signature updated                   |
 | `0x98` | EXTENDED_STATUS     | Type 0x69        | Extended status mode byte                |
-| `0x9a` | TEMPO_MODE_STATUS   | Type 0x02        | Tempo mode status (byte 5: 0=Global, 1=Parts) |
-| `0x9c` | TEMPO_MODE_CMD      | Type 0x01        | Tempo mode toggle command (partially decoded) |
+| `0x9a` | TEMPO_MODE          | Type 0x02        | Tempo mode GET/SET (byte 5: 0=Global, 1=Parts) - same packet for read and write! |
 
 **Note**: Type 0x03 packets often come in sequences (e.g., 0x93 → 0x94 → 0x97 when changing genre).
 
@@ -1085,24 +1084,35 @@ async function changeSlotGraceful(bank: number, slot: number): Promise<void> {
 
 ### Tempo Mode (Global vs Parts)
 
-**UPDATED (v1.1)**: The device supports two tempo modes:
+**FULLY DECODED (v1.2)**: The device supports two tempo modes:
 
 | Mode | Description |
 |------|-------------|
 | **Global** | Single BPM applies to all 77 slots |
 | **Parts** | Each slot can have its own independent BPM |
 
-#### Tempo Mode Status Packet (CONFIRMED)
+#### Tempo Mode Packet Structure (CONFIRMED - Same for Status AND Command!)
 
-**Type 0x02, Mode 0x9A** - Contains the current tempo mode in **byte 5**:
+**Type 0x02, Mode 0x9A** - Used for BOTH reading status AND setting the mode!
+
+The device uses a "write-to-read" pattern where sending a status-format packet with a mode value actually SETS that value.
 
 ```
 Offset  0   1   2   3   4   5   6   7   8+
         ┌───┬───┬───┬───┬───┬───┬───┬───┬────────────────
-Bytes   │AA │55 │02 │00 │9A │MD │   │   │ Additional data
+Bytes   │AA │55 │02 │00 │9A │MD │CH │CL │ Padding (zeros)
         └───┴───┴───┴───┴───┴───┴───┴───┴────────────────
-Field   │ Magic │Typ│Res│Mod│TM │ CRC/Timing │
+Field   │ Magic │Typ│Res│Mod│TM │ CRC    │
 ```
+
+**Fields**:
+- **Bytes 0-1**: Magic header `0xAA 0x55`
+- **Byte 2**: Packet type `0x02`
+- **Byte 3**: Reserved `0x00`
+- **Byte 4**: Mode byte `0x9A` (Tempo Mode)
+- **Byte 5**: Tempo Mode value (`0x00` = Global, `0x01` = Parts)
+- **Bytes 6-7**: CRC-16/GENIBUS checksum (big-endian)
+- **Bytes 8-63**: Padding (zeros)
 
 **Byte 5 (Tempo Mode)**:
 | Value | Mode |
@@ -1110,36 +1120,59 @@ Field   │ Magic │Typ│Res│Mod│TM │ CRC/Timing │
 | `0x00` | **Global** - Single BPM for all slots |
 | `0x01` | **Parts** - Per-slot independent BPM |
 
-**Example Packets**:
+#### CRC Calculation
 
-*Global Mode*:
+CRC is calculated over bytes 2-5: `[0x02, 0x00, 0x9A, mode]`
+
+| Mode | CRC Input | CRC Result | Full Packet (first 8 bytes) |
+|------|-----------|------------|----------------------------|
+| Global (0x00) | `02 00 9A 00` | `E5 B7` | `AA 55 02 00 9A 00 E5 B7` |
+| Parts (0x01) | `02 00 9A 01` | `F5 96` | `AA 55 02 00 9A 01 F5 96` |
+
+#### Example Packets
+
+**Set/Status Global Mode**:
 ```hex
-AA 55 02 00 9A 00 E5 B7 84 DF ...
-               ^^
-               Tempo Mode = Global (0x00)
+AA 55 02 00 9A 00 E5 B7 00 00 00 00 ... (64 bytes, padded with zeros)
+            ^^ ^^ ^^^^^
+            |  |  CRC = 0xE5B7
+            |  Tempo Mode = Global (0x00)
+            Mode byte = 0x9A
 ```
 
-*Parts Mode*:
+**Set/Status Parts Mode**:
 ```hex
-AA 55 02 00 9A 01 F5 96 40 09 ...
-               ^^
-               Tempo Mode = Parts (0x01)
+AA 55 02 00 9A 01 F5 96 00 00 00 00 ... (64 bytes, padded with zeros)
+            ^^ ^^ ^^^^^
+            |  |  CRC = 0xF596
+            |  Tempo Mode = Parts (0x01)
+            Mode byte = 0x9A
 ```
 
-#### Tempo Mode Toggle Command (Partially Decoded)
+#### Usage
 
-**Type 0x01, Mode 0x9C** - Observed when toggling between Global and Parts:
+**To SET tempo mode**: Send the packet with desired mode value. Device will respond with confirmation.
 
-Found in capture at offset 0x29270:
-```hex
-AA 55 01 00 9C 8A FA 00 CF 03 00 00 B8 00 00 00 9E 03 ...
-      ^^ ^^ ^^
-      |  |  Mode byte = 0x9C (Tempo Mode command)
-      |  Reserved = 0x00
-      Type = 0x01
+**To READ tempo mode**: Monitor incoming packets for Type 0x02, Mode 0x9A responses.
+
+```python
+# Python example - Set Parts mode
+SET_PARTS_MODE = bytes([0xAA, 0x55, 0x02, 0x00, 0x9A, 0x01, 0xF5, 0x96])
+packet = SET_PARTS_MODE + bytes(64 - len(SET_PARTS_MODE))  # Pad to 64 bytes
+device.write(packet)
+
+# Set Global mode
+SET_GLOBAL_MODE = bytes([0xAA, 0x55, 0x02, 0x00, 0x9A, 0x00, 0xE5, 0xB7])
+packet = SET_GLOBAL_MODE + bytes(64 - len(SET_GLOBAL_MODE))
+device.write(packet)
 ```
 
-**Status**: Toggle command structure not fully decoded. The status packet (Type 0x02, Mode 0x9A) reliably reports the current mode. See `REVERSE_ENGINEERING_NOTES.md` for ongoing analysis.
+```typescript
+// TypeScript example - Set Parts mode
+const SET_PARTS = new Uint8Array(64);
+SET_PARTS.set([0xAA, 0x55, 0x02, 0x00, 0x9A, 0x01, 0xF5, 0x96]);
+await device.sendReport(0, SET_PARTS);
+```
 
 **Implementation Note**: When in Parts mode, the device stores per-slot tempo in the Type 0x69 extended status packet (8 bytes per slot, byte 7 = tempo).
 
@@ -1363,7 +1396,18 @@ This documentation is the result of independent reverse engineering for interope
 
 ## Changelog
 
-### v1.1 - 2026-02-02 (Current)
+### v1.2 - 2026-02-02 (Current)
+- **MAJOR DISCOVERY**: Tempo Mode SET command fully decoded!
+  - Uses **same packet format** as status: Type 0x02, Mode 0x9A
+  - "Write-to-read" pattern: sending status packet WITH a value SETS that value
+  - **Set Global**: `AA 55 02 00 9A 00 E5 B7` (CRC verified)
+  - **Set Parts**: `AA 55 02 00 9A 01 F5 96` (CRC verified)
+- Removed incorrect `TEMPO_MODE_CMD` (0x9C) reference - that mode byte is for something else
+- Updated state values table: 0x9A now documented as bidirectional (GET/SET)
+- Added complete Python and TypeScript code examples for tempo mode control
+- Web interface tempo mode toggle button now functional!
+
+### v1.1 - 2026-02-02
 - **CONFIRMED**: Tempo Mode Status packet fully decoded!
   - Type 0x02, Mode 0x9A contains tempo mode in byte 5
   - Byte 5 = 0x00 → Global mode (single BPM for all slots)

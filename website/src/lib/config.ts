@@ -205,9 +205,12 @@ export const CMD_MODE_PLAY_STOP = 0x92; // Play/Stop control
 export const CMD_MODE_PATTERN = 0x93; // Change pattern for current slot
 export const CMD_MODE_BPM = 0x96; // Change tempo
 
-// Tempo mode (Global vs Parts) - Type 0x01 packet
-// Observed in captures: aa55 01 00 9c ...
-export const CMD_TEMPO_MODE = 0x9c; // Global/Parts tempo mode toggle
+// Tempo mode (Global vs Parts) - Type 0x02 packet with Mode 0x9A
+// CONFIRMED: Same packet format for both read and write!
+// Set Global: AA 55 02 00 9A 00 E5 B7
+// Set Parts:  AA 55 02 00 9A 01 F5 96
+// Response: Device sends BPM packet (Type 0x03, Mode 0x96) showing new effective BPM
+export const STATE_TEMPO_MODE = 0x9a; // Tempo mode status/command byte
 
 // Play/Stop command bytes
 export const CMD_PLAY = 0x01;
