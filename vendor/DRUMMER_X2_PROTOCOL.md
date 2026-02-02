@@ -262,19 +262,21 @@ AA 55 31 00 00 64 72 75 6D 6D 65 72 20 78 32 00 ...
 
 ---
 
-#### Type `0x69` - Extended Status Response (Slot Grid Data)
+#### Type `0x69` - Extended Status Response (Pattern Metadata)
 
-**Purpose**: Extended status information containing full slot grid data (77 slots). Sent in response to Type 0x02 request.
+**Purpose**: Extended status information containing pattern metadata. Sent in response to Type 0x02 request.
 
-**UPDATED (v1.0)**: This packet contains per-slot configuration data for all 11 banks × 7 slots.
+**CORRECTED (v1.1)**: After detailed analysis, this packet contains **per-pattern metadata**, NOT per-slot assignments. The device has 11 genres × 11 patterns = 121 patterns, but each slot can be assigned any pattern. This packet stores the default/configured settings for patterns, not the slot grid.
+
+**Important**: To get the actual genre/pattern assignment for a slot, you must select that slot and read the Type 0x03 (mode 0x93) response. See [Slot Enumeration](#slot-enumeration-for-grid-population) below.
 
 **Header Structure**:
 ```
 Offset  0   1   2   3   4   5   6+
         ┌───┬───┬───┬───┬───┬───┬────────────────────
-Bytes   │AA │55 │69 │02 │98 │78 │ Slot Data (616 bytes)
+Bytes   │AA │55 │69 │02 │98 │78 │ Pattern Data (variable)
         └───┴───┴───┴───┴───┴───┴────────────────────
-Field   │ Magic │Typ│Sub│Mod│BPM│ 77 × 8-byte records
+Field   │ Magic │Typ│Sub│Mod│BPM│ N × 8-byte records
 ```
 
 **Header Fields**:
@@ -283,26 +285,32 @@ Field   │ Magic │Typ│Sub│Mod│BPM│ 77 × 8-byte records
 - **Byte 3**: Subtype (`0x02` observed)
 - **Byte 4**: Mode byte (`0x98` observed)
 - **Byte 5**: Global BPM value (e.g., `0x78` = 120 BPM)
-- **Bytes 6+**: Slot data (77 records × 8 bytes = 616 bytes)
+- **Bytes 6+**: Pattern metadata records (variable count, 8 bytes each)
 
-**Slot Record Structure** (8 bytes per slot):
+**Pattern Record Structure** (8 bytes each):
 ```
 Offset  0   1   2   3   4   5   6   7
         ┌───┬───┬───┬───┬───┬───┬───┬───┐
-Bytes   │00 │BAR│00 │BNK│SLT│TSN│TSD│TMP│
+Bytes   │00 │BAR│00 │GNR│PTN│TSN│TSD│TMP│
         └───┴───┴───┴───┴───┴───┴───┴───┘
 ```
 
 | Byte | Field | Description | Values |
 |------|-------|-------------|--------|
 | 0 | Reserved | Always 0x00 | `0x00` |
-| 1 | Bar Code | Bar length encoding | `0x01`=?, `0x02`=1bar, `0x04`=4bar, `0x08`=8bar |
+| 1 | Bar Code | Bar length encoding | `0x01`=2bar, `0x02`=1bar, `0x04`=4bar, `0x08`=8bar |
 | 2 | Reserved | Always 0x00 | `0x00` |
-| 3 | Bank | Bank index | `0x00`-`0x0A` (0-10) |
-| 4 | Slot/Pattern | Slot or pattern index | `0x00`-`0x09` (needs verification) |
-| 5 | TimeSig Num | Time signature numerator | `3`, `4`, `6` |
+| 3 | Genre | Genre index | `0x00`-`0x0A` (0-10, maps to genre names) |
+| 4 | Pattern | Pattern index | `0x00`-`0x0A` (0-10, patterns 1-11) |
+| 5 | TimeSig Num | Time signature numerator | `3`, `4`, `6`, `7` |
 | 6 | TimeSig Denom | Time signature denominator | `4`, `8` |
-| 7 | Tempo | Slot tempo (BPM) | 40-260 |
+| 7 | Tempo | Pattern tempo (BPM) | 40-260 |
+
+**Bar Code Mapping** (confirmed):
+- `0x01` = 2 bars
+- `0x02` = 1 bar
+- `0x04` = 4 bars
+- `0x08` = 8 bars
 
 **Observed Tempo Values**:
 - `0x64` = 100 BPM
@@ -313,15 +321,54 @@ Bytes   │00 │BAR│00 │BNK│SLT│TSN│TSD│TMP│
 - `0x8C` = 140 BPM
 - `0xA0` = 160 BPM
 
-**Example Response** (first slot record):
+**Example Response** (first pattern record):
 ```hex
 AA 55 69 02 98 78  00 08 00 09 05 04 04 6E ...
                    ^^^^^^^^^^^^^^^^^^^^^^
-                   Slot record: bar=8bar, bank=9, slot?=5, 
-                                timesig=4/4, tempo=110
+                   Pattern record: bar=8bar, genre=9 (Country), pattern=5, 
+                                   timesig=4/4, tempo=110
 ```
 
-**Note**: The slot data spans multiple 64-byte USB packets. Records are NOT in sequential bank/slot order. See `REVERSE_ENGINEERING_NOTES.md` for analysis details and open questions.
+**Key Observations**:
+1. Records are **NOT in sequential order** - they appear to be ordered by recent use or internal memory layout
+2. The same (genre, pattern) combination may appear multiple times with different settings (e.g., different tempos)
+3. This data represents **pattern presets/configurations**, not the 77-slot grid assignments
+4. To populate a slot grid UI, use the [Slot Enumeration](#slot-enumeration-for-grid-population) approach
+
+**Use Cases for Type 0x69 Data**:
+- Get global BPM (byte 5 of header)
+- Get pattern metadata (tempo, time sig, bar length) for known patterns
+- Cache pattern settings for quick lookup
+
+---
+
+### Slot Enumeration for Grid Population
+
+**Problem**: Type 0x69 does NOT provide genre/pattern assignments per slot. To populate a slot grid with all 77 slots' info, you must query each slot individually.
+
+**Solution**: Iterate through all 11 banks × 7 slots, sending bank/slot change commands and collecting the Type 0x03 responses.
+
+**Enumeration Flow**:
+```
+1. Save current bank/slot position
+2. For each bank (0-10):
+     For each slot (0-6):
+       a. Send Type 0x03 (mode 0x91) with bank/slot
+       b. Wait for response packets:
+          - Type 0x03 (mode 0x91): Bank/slot confirmation
+          - Type 0x03 (mode 0x93): Genre/pattern for this slot
+          - Type 0x03 (mode 0x96): BPM for this slot
+          - Type 0x03 (mode 0x97): Time signature for this slot
+       c. Store received data in slot grid
+       d. Small delay (~50-100ms) to avoid overwhelming device
+3. Restore original bank/slot position
+```
+
+**Timing Estimate**: 77 slots × 100ms = ~8 seconds for full enumeration
+
+**Implementation Note**: Run enumeration in background after connection, updating UI progressively as data arrives. Show "Loading..." or progress indicator during enumeration.
+
+**Alternative**: Query slots on-demand when user clicks an unvisited slot in the grid.
 
 ---
 

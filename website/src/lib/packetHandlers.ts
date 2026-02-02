@@ -1,7 +1,7 @@
 // MOOER DRUMMER X2 - USB HID Packet Handlers
 // Parses incoming packets and updates device state
 
-import { deviceStore, getDeviceState } from "../stores/deviceStore";
+import { deviceStore, getDeviceState, type SlotInfo, type PatternMetadata } from "../stores/deviceStore";
 import { getMidiState } from "../stores/midiStore";
 import {
   BAR_LENGTHS,
@@ -12,6 +12,8 @@ import {
   STATE_BPM_CHANGE,
   STATE_GENRE_PATTERN,
   STATE_BANK_CHANGE,
+  NUM_BANKS,
+  NUM_SLOTS,
 } from "./config";
 import { addOutput } from "./uiHelpers";
 import {
@@ -19,6 +21,13 @@ import {
   onDrummerBpmChange,
   sendMIDISongPosition,
 } from "./midiSync";
+
+// Buffer for accumulating Type 0x69 pattern metadata across multiple packets
+let patternDataBuffer: number[] = [];
+
+// Flag to track if we're in enumeration mode (querying all slots)
+let isEnumeratingSlots = false;
+let enumerationCallback: (() => void) | null = null;
 
 /**
  * Handle incoming HID input report
@@ -65,6 +74,13 @@ export function handlePacket(packet: Uint8Array): void {
  * Contains device name and firmware version
  */
 function handleDeviceInfo(packet: Uint8Array): void {
+  // Reset pattern data buffer and enumeration state on new connection
+  patternDataBuffer = [];
+  isEnumeratingSlots = false;
+  enumerationCallback = null;
+  deviceStore.getState().setEnumerationState("idle");
+  deviceStore.getState().setEnumerationProgress(0);
+  
   // Extract device name (bytes 5-20)
   const nameBytes = packet.slice(5, 21);
   const name = String.fromCharCode(...nameBytes).split("\0")[0];
@@ -194,13 +210,28 @@ function handleSettingsPacket(packet: Uint8Array): void {
     if (bpm !== state.currentBpm) {
       const oldBpm = state.currentBpm;
       deviceStore.getState().setBpm(bpm);
-      const delta = oldBpm ? bpm - oldBpm : 0;
-      const deltaStr = oldBpm ? ` (${delta > 0 ? "+" : ""}${delta})` : "";
-      addOutput(`BPM changed: ${bpm}${deltaStr}`, "BPM_CHANGE");
+      
+      // Only log if not in enumeration mode (to avoid log spam)
+      if (!isEnumeratingSlots) {
+        const delta = oldBpm ? bpm - oldBpm : 0;
+        const deltaStr = oldBpm ? ` (${delta > 0 ? "+" : ""}${delta})` : "";
+        addOutput(`BPM changed: ${bpm}${deltaStr}`, "BPM_CHANGE");
+      }
 
       // Only trigger MIDI sync after connection complete
       if (state.connectionComplete) {
         onDrummerBpmChange(bpm);
+      }
+      
+      // Update the current slot's tempo in the grid
+      if (state.currentBank !== null && state.currentSlot !== null) {
+        const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
+        if (existingSlot) {
+          deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
+            ...existingSlot,
+            tempo: bpm,
+          });
+        }
       }
     }
   }
@@ -216,10 +247,38 @@ function handleSettingsPacket(packet: Uint8Array): void {
     ) {
       const timeSig = getTimeSignature(genreNum, pattern);
       deviceStore.getState().setGenrePattern(genreNum, genre, pattern, timeSig);
-      addOutput(
-        `Genre/Pattern changed: ${genre} / Pattern ${pattern + 1}`,
-        "SETTINGS_CHANGE"
-      );
+      
+      // Only log if not in enumeration mode (to avoid log spam)
+      if (!isEnumeratingSlots) {
+        addOutput(
+          `Genre/Pattern changed: ${genre} / Pattern ${pattern + 1}`,
+          "SETTINGS_CHANGE"
+        );
+      }
+    }
+    
+    // Update the slot grid with this slot's genre/pattern info
+    // This works both during enumeration and normal use
+    if (state.currentBank !== null && state.currentSlot !== null) {
+      const timeSig = getTimeSignature(genreNum, pattern);
+      const patternMeta = deviceStore.getState().getPatternMetadata(genreNum, pattern);
+      
+      const slotInfo: SlotInfo = {
+        genreNum,
+        patternNum: pattern,
+        genreName: genre,
+        timeSig,
+        barLength: patternMeta?.barLength ?? 4,
+        tempo: state.currentBpm ?? patternMeta?.tempo ?? 110,
+        isLoaded: true,
+      };
+      
+      deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, slotInfo);
+      
+      // Increment enumeration progress if in enumeration mode
+      if (isEnumeratingSlots) {
+        deviceStore.getState().incrementEnumerationProgress();
+      }
     }
   }
   // Mode 0x91: Bank/Slot change
@@ -233,12 +292,15 @@ function handleSettingsPacket(packet: Uint8Array): void {
     if (bankChanged || slotChanged) {
       deviceStore.getState().setBankSlot(bank, slot);
       
-      if (bankChanged && slotChanged) {
-        addOutput(`Bank/Slot changed: Bank ${bank + 1}, Slot ${slot + 1}`, "SETTINGS_CHANGE");
-      } else if (bankChanged) {
-        addOutput(`Bank changed: ${bank + 1}`, "SETTINGS_CHANGE");
-      } else {
-        addOutput(`Slot changed: ${slot + 1}`, "SETTINGS_CHANGE");
+      // Only log if not in enumeration mode (to avoid log spam)
+      if (!isEnumeratingSlots) {
+        if (bankChanged && slotChanged) {
+          addOutput(`Bank/Slot changed: Bank ${bank + 1}, Slot ${slot + 1}`, "SETTINGS_CHANGE");
+        } else if (bankChanged) {
+          addOutput(`Bank changed: ${bank + 1}`, "SETTINGS_CHANGE");
+        } else {
+          addOutput(`Slot changed: ${slot + 1}`, "SETTINGS_CHANGE");
+        }
       }
       
       // If we're playing, update the playing slot
@@ -252,7 +314,24 @@ function handleSettingsPacket(packet: Uint8Array): void {
 
 /**
  * Handle Type 0x69: Extended status packet
- * Contains additional BPM information
+ * 
+ * CORRECTED: This packet contains PATTERN METADATA, not slot grid assignments.
+ * Each record stores per-pattern settings (tempo, time sig, bar length) for
+ * a specific genre/pattern combination.
+ * 
+ * Header: AA 55 69 02 98 <bpm> <pattern_data...>
+ * 
+ * Pattern record structure (8 bytes each):
+ * [0]: Reserved (0x00)
+ * [1]: Bar code (0x01=2bar, 0x02=1bar, 0x04=4bar, 0x08=8bar)
+ * [2]: Reserved (0x00)  
+ * [3]: Genre index (0-10)
+ * [4]: Pattern index (0-10)
+ * [5]: Time sig numerator (3, 4, 6, 7)
+ * [6]: Time sig denominator (4, 8)
+ * [7]: Tempo (BPM)
+ * 
+ * NOTE: To get actual slot assignments, use slot enumeration (query each slot).
  */
 function handleExtendedStatus(packet: Uint8Array): void {
   if (packet.length < 6) return;
@@ -260,13 +339,103 @@ function handleExtendedStatus(packet: Uint8Array): void {
   const state = getDeviceState();
   const bpm = packet[5];
 
-  if (bpm >= 40 && bpm <= 260 && state.currentBpm === null) {
+  // Set global BPM if not already set
+  if (bpm >= 10 && bpm <= 260 && state.currentBpm === null) {
     deviceStore.getState().setBpm(bpm);
-    addOutput(`BPM: ${bpm}`, "INFO");
+    addOutput(`Global BPM: ${bpm}`, "INFO");
 
     // Only trigger MIDI sync after connection complete
     if (state.connectionComplete) {
       onDrummerBpmChange(bpm);
     }
   }
+
+  // Extract pattern data (starts at byte 6)
+  // In a 64-byte packet with 6-byte header, we have 58 bytes of pattern data
+  const patternData = packet.slice(6);
+  if (patternData.length > 0) {
+    // Accumulate pattern data in buffer
+    patternDataBuffer.push(...Array.from(patternData));
+    
+    // Parse what we have so far
+    if (patternDataBuffer.length >= 8) {
+      parseAndStorePatternMetadata(patternDataBuffer);
+      // Don't reset buffer - we may get more packets
+      // Buffer will be reset on next device info (new connection)
+    }
+  }
+}
+
+/**
+ * Reset the pattern data buffer (call on disconnect or reconnect)
+ */
+export function resetPatternDataBuffer(): void {
+  patternDataBuffer = [];
+  deviceStore.getState().clearPatternMetadata();
+}
+
+/**
+ * Parse accumulated pattern data and store as pattern metadata
+ * This data provides per-pattern defaults (tempo, time sig, bar length)
+ */
+function parseAndStorePatternMetadata(data: number[]): void {
+  // Bar code to bar length mapping (confirmed from analysis)
+  const barCodeMap: Record<number, number> = {
+    0x01: 2,
+    0x02: 1,
+    0x04: 4,
+    0x08: 8,
+  };
+
+  let parsedCount = 0;
+  
+  for (let i = 0; i + 7 < data.length; i += 8) {
+    const b0 = data[i];
+    const barCode = data[i + 1];
+    const b2 = data[i + 2];
+    const genreNum = data[i + 3];
+    const patternNum = data[i + 4];
+    const timeSigNum = data[i + 5];
+    const timeSigDenom = data[i + 6];
+    const tempo = data[i + 7];
+
+    // Stop if we hit zero padding or invalid data
+    if (b0 !== 0x00 || b2 !== 0x00 || tempo === 0) {
+      continue;
+    }
+
+    // Validate genre and pattern indices (0-10 each)
+    if (genreNum >= 0 && genreNum <= 10 && patternNum >= 0 && patternNum <= 10) {
+      const barLength = barCodeMap[barCode] ?? 4;
+      const timeSig = `${timeSigNum}/${timeSigDenom}`;
+      
+      // Store pattern metadata
+      deviceStore.getState().setPatternMetadata(genreNum, patternNum, {
+        timeSig,
+        barLength,
+        tempo,
+      });
+      parsedCount++;
+    }
+  }
+
+  if (parsedCount > 0) {
+    addOutput(`Parsed ${parsedCount} pattern metadata records from Type 0x69`, "INFO");
+  }
+}
+
+/**
+ * Set enumeration mode for slot querying
+ * When enabled, the packet handler will track slot data during enumeration
+ */
+export function setEnumerationMode(enabled: boolean, callback?: () => void): void {
+  isEnumeratingSlots = enabled;
+  enumerationCallback = callback || null;
+}
+
+/**
+ * Check if we're currently enumerating slots
+ */
+export function isInEnumerationMode(): boolean {
+  return isEnumeratingSlots;
 }

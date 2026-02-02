@@ -401,3 +401,33 @@ export function createBpmPacket(bpm: number): Uint8Array {
   const bpmHi = (clampedBpm >> 8) & 0xff;
   return createSettingsPacket(CMD_MODE_BPM, [bpmLo, bpmHi]);
 }
+
+/**
+ * Create a Bank/Slot change packet (Type 0x03, Mode 0x91)
+ * Used to select a specific slot in the 11×7 grid
+ *
+ * Structure: AA 55 03 00 91 <bank> <slot> <crc_hi> <crc_lo>
+ *
+ * @param bank Bank index (0-10, displayed as Bank 1-11)
+ * @param slot Slot index (0-6, displayed as Slot 1-7)
+ */
+export function createBankSlotPacket(bank: number, slot: number): Uint8Array {
+  const clampedBank = Math.max(0, Math.min(NUM_BANKS - 1, bank));
+  const clampedSlot = Math.max(0, Math.min(NUM_SLOTS - 1, slot));
+  return createSettingsPacket(CMD_MODE_BANK_SLOT, [clampedBank, clampedSlot]);
+}
+
+/**
+ * Create a Genre/Pattern change packet (Type 0x03, Mode 0x93)
+ * Changes the pattern assigned to the current slot
+ *
+ * Structure: AA 55 03 00 93 <genre> <pattern> <crc_hi> <crc_lo>
+ *
+ * @param genre Genre index (0-10)
+ * @param pattern Pattern index (0-10, displayed as Pattern 1-11)
+ */
+export function createGenrePatternPacket(genre: number, pattern: number): Uint8Array {
+  const clampedGenre = Math.max(0, Math.min(NUM_GENRES - 1, genre));
+  const clampedPattern = Math.max(0, Math.min(NUM_PATTERNS - 1, pattern));
+  return createSettingsPacket(CMD_MODE_PATTERN, [clampedGenre, clampedPattern]);
+}

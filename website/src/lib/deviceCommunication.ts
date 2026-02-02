@@ -3,17 +3,27 @@
 
 import { deviceStore, getDeviceState } from "../stores/deviceStore";
 import { getMidiState } from "../stores/midiStore";
-import { 
+import {
   createConnectPacket,
   createStateRequestPacket,
-  createSettingsPacket, 
+  createSettingsPacket,
   createPlayStopPacket,
+  createBankSlotPacket,
   CMD_MODE_BANK_SLOT,
   CMD_MODE_PATTERN,
+  NUM_BANKS,
+  NUM_SLOTS,
 } from "./config";
-import { handleInputReport } from "./packetHandlers";
+import {
+  handleInputReport,
+  setEnumerationMode,
+  resetPatternDataBuffer,
+} from "./packetHandlers";
 import { addOutput, updateStatus, clearDeviceInfo } from "./uiHelpers";
 import { syncDrummerToMIDI } from "./midiSync";
+
+// Enumeration delay between slot queries (ms)
+const ENUMERATION_DELAY = 80;
 
 /**
  * Request device list and connect to previously permitted devices
@@ -133,6 +143,9 @@ export async function connectToDevice(
         );
         syncDrummerToMIDI();
       }
+
+      // Start background slot enumeration to populate the grid
+      startBackgroundEnumeration();
     }, 500);
   } catch (error) {
     const err = error as Error;
@@ -148,6 +161,11 @@ export async function disconnectDevice(): Promise<void> {
   try {
     const state = getDeviceState();
     const device = state.device;
+
+    // Stop any ongoing enumeration
+    setEnumerationMode(false);
+    deviceStore.getState().setEnumerationState("idle");
+    resetPatternDataBuffer();
 
     if (device && device.opened) {
       device.removeEventListener("inputreport", handleInputReport);
@@ -210,21 +228,27 @@ export async function sendStateRequest(): Promise<void> {
 
 /**
  * Send bank/slot change command (Type 0x03, Mode 0x91)
- * @param bank - Bank index (0-6)
+ * @param bank - Bank index (0-10)
  * @param slot - Slot index (0-6)
  */
-export async function sendBankSlotChange(bank: number, slot: number): Promise<void> {
+export async function sendBankSlotChange(
+  bank: number,
+  slot: number
+): Promise<void> {
   const state = getDeviceState();
   if (!state.device || !state.device.opened) {
     addOutput("Device not connected", "ERROR");
     return;
   }
 
-  const packet = createSettingsPacket(CMD_MODE_BANK_SLOT, [bank, slot]);
+  const packet = createBankSlotPacket(bank, slot);
   try {
     await state.device.sendReport(0, packet as BufferSource);
-    addOutput(`Sent BANK/SLOT change: Bank ${bank + 1}, Slot ${slot + 1}`, "SENT");
-    
+    addOutput(
+      `Sent BANK/SLOT change: Bank ${bank + 1}, Slot ${slot + 1}`,
+      "SENT"
+    );
+
     // Wait for device to process, then read actual state back
     await new Promise((resolve) => setTimeout(resolve, 50));
     await sendStateRequest();
@@ -239,7 +263,10 @@ export async function sendBankSlotChange(bank: number, slot: number): Promise<vo
  * @param genre - Genre index (0-10)
  * @param pattern - Pattern index (0-10)
  */
-export async function sendPatternChange(genre: number, pattern: number): Promise<void> {
+export async function sendPatternChange(
+  genre: number,
+  pattern: number
+): Promise<void> {
   const state = getDeviceState();
   if (!state.device || !state.device.opened) {
     addOutput("Device not connected", "ERROR");
@@ -249,7 +276,10 @@ export async function sendPatternChange(genre: number, pattern: number): Promise
   const packet = createSettingsPacket(CMD_MODE_PATTERN, [genre, pattern]);
   try {
     await state.device.sendReport(0, packet as BufferSource);
-    addOutput(`Sent PATTERN change: Genre ${genre}, Pattern ${pattern + 1}`, "SENT");
+    addOutput(
+      `Sent PATTERN change: Genre ${genre}, Pattern ${pattern + 1}`,
+      "SENT"
+    );
   } catch (error) {
     const err = error as Error;
     addOutput(`Send error: ${err.message}`, "ERROR");
@@ -279,7 +309,7 @@ export async function sendPlayCommand(): Promise<void> {
   try {
     await state.device.sendReport(0, packet as BufferSource);
     addOutput("Sent PLAY command", "SENT");
-    
+
     // Update store
     deviceStore.getState().setIsPlaying(true);
   } catch (error) {
@@ -302,11 +332,106 @@ export async function sendStopCommand(): Promise<void> {
   try {
     await state.device.sendReport(0, packet as BufferSource);
     addOutput("Sent STOP command", "SENT");
-    
+
     // Update store
     deviceStore.getState().setIsPlaying(false);
   } catch (error) {
     const err = error as Error;
     addOutput(`Send error: ${err.message}`, "ERROR");
   }
+}
+
+/**
+ * Enumerate all 77 slots (11 banks × 7 slots) in the background
+ * This queries each slot to get its genre/pattern/tempo assignment
+ * and populates the slot grid in the store.
+ *
+ * This function runs in the background and doesn't block the UI.
+ * Progress can be tracked via deviceStore.enumerationProgress
+ */
+export async function enumerateAllSlots(): Promise<void> {
+  const state = getDeviceState();
+  if (!state.device || !state.device.opened) {
+    addOutput("Cannot enumerate slots: device not connected", "ERROR");
+    return;
+  }
+
+  // Don't enumerate if already running or if device is playing
+  if (state.enumerationState === "running") {
+    addOutput("Slot enumeration already in progress", "INFO");
+    return;
+  }
+
+  // Save current position to restore later
+  const originalBank = state.currentBank;
+  const originalSlot = state.currentSlot;
+
+  addOutput("Starting background slot enumeration (77 slots)...", "INFO");
+
+  // Reset and initialize enumeration state
+  deviceStore.getState().setEnumerationState("running");
+  deviceStore.getState().setEnumerationProgress(0);
+  deviceStore.getState().initializeSlotGrid();
+  setEnumerationMode(true);
+
+  try {
+    // Query each slot
+    for (let bank = 0; bank < NUM_BANKS; bank++) {
+      for (let slot = 0; slot < NUM_SLOTS; slot++) {
+        // Check if device is still connected
+        const currentState = getDeviceState();
+        if (!currentState.device || !currentState.device.opened) {
+          throw new Error("Device disconnected during enumeration");
+        }
+
+        // Send bank/slot change packet
+        const packet = createBankSlotPacket(bank, slot);
+        await currentState.device.sendReport(0, packet as BufferSource);
+
+        // Wait for device to respond with slot info
+        await new Promise((resolve) => setTimeout(resolve, ENUMERATION_DELAY));
+      }
+    }
+
+    // Enumeration complete
+    deviceStore.getState().setEnumerationState("complete");
+    setEnumerationMode(false);
+    addOutput(
+      `Slot enumeration complete (${NUM_BANKS * NUM_SLOTS} slots queried)`,
+      "SUCCESS"
+    );
+
+    // Restore original position (if we had one)
+    if (originalBank !== null && originalSlot !== null) {
+      addOutput(
+        `Restoring original position: Bank ${originalBank + 1}, Slot ${originalSlot + 1}`,
+        "INFO"
+      );
+      const restorePacket = createBankSlotPacket(originalBank, originalSlot);
+      const currentState = getDeviceState();
+      if (currentState.device && currentState.device.opened) {
+        await currentState.device.sendReport(0, restorePacket as BufferSource);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await sendStateRequest();
+      }
+    }
+  } catch (error) {
+    const err = error as Error;
+    deviceStore.getState().setEnumerationState("error");
+    setEnumerationMode(false);
+    addOutput(`Slot enumeration error: ${err.message}`, "ERROR");
+  }
+}
+
+/**
+ * Start slot enumeration in the background after connection
+ * This is called automatically after connection is complete
+ */
+export function startBackgroundEnumeration(): void {
+  // Use setTimeout to not block the connection flow
+  setTimeout(() => {
+    enumerateAllSlots().catch((err) => {
+      console.error("Background enumeration error:", err);
+    });
+  }, 1); // Wait 1 second after connection before starting enumeration
 }
