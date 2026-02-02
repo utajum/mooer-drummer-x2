@@ -18,7 +18,7 @@ export type DeviceState = "RUNNING" | "STOPPED" | null;
 // Tempo mode: Global = single BPM for all slots, Parts = per-slot BPM
 export type TempoMode = "global" | "parts";
 
-// Slot info structure
+// Slot info structure - contains the genre/pattern assignment for a slot
 export interface SlotInfo {
   genreNum: number;
   patternNum: number;
@@ -26,7 +26,22 @@ export interface SlotInfo {
   timeSig: string;
   barLength: number;  // 1, 2, 4, or 8 bars
   tempo: number;      // Per-slot tempo (used in Parts mode)
+  isLoaded: boolean;  // Whether this slot's data has been loaded from device
 }
+
+// Pattern metadata from Type 0x69 packet
+// Stores per-pattern default settings (tempo, time sig, bar length)
+// Key format: "genre-pattern" (e.g., "9-5" for Country pattern 5)
+export interface PatternMetadata {
+  genreNum: number;
+  patternNum: number;
+  timeSig: string;
+  barLength: number;
+  tempo: number;
+}
+
+// Slot enumeration state
+export type EnumerationState = "idle" | "running" | "complete" | "error";
 
 export interface DeviceStoreState {
   // WebHID device reference
@@ -64,6 +79,15 @@ export interface DeviceStoreState {
   // Slot grid (11 banks x 7 slots = 77 total slots)
   // CORRECTED: Device has 11 banks, not 7
   slotGrid: SlotInfo[][];
+
+  // Pattern metadata from Type 0x69 (per-pattern settings)
+  // Key format: "genre-pattern" (e.g., "9-5" for Country pattern 5)
+  patternMetadata: Map<string, PatternMetadata>;
+
+  // Slot enumeration state (for populating grid on connect)
+  enumerationState: EnumerationState;
+  enumerationProgress: number; // 0-77 (number of slots queried)
+  enumerationTotal: number;    // 77 total slots
 
   // UI selection state (for clicking on grid)
   selectedBank: number | null;
@@ -105,6 +129,17 @@ export interface DeviceStoreActions {
   setSlotInfo: (bank: number, slot: number, info: SlotInfo) => void;
   initializeSlotGrid: () => void;
   populateSlotGrid: (grid: SlotInfo[][]) => void;
+  markSlotLoaded: (bank: number, slot: number) => void;
+
+  // Pattern metadata updates (from Type 0x69)
+  setPatternMetadata: (genreNum: number, patternNum: number, meta: Omit<PatternMetadata, 'genreNum' | 'patternNum'>) => void;
+  getPatternMetadata: (genreNum: number, patternNum: number) => PatternMetadata | undefined;
+  clearPatternMetadata: () => void;
+
+  // Slot enumeration
+  setEnumerationState: (state: EnumerationState) => void;
+  setEnumerationProgress: (progress: number) => void;
+  incrementEnumerationProgress: () => void;
 
   // Tempo mode
   setTempoMode: (mode: TempoMode) => void;
@@ -120,21 +155,23 @@ export interface DeviceStoreActions {
   reset: () => void;
 }
 
-// Create default slot grid with Pop patterns
+// Create default slot grid with unloaded slots
 // Grid is 11 banks x 7 slots = 77 total slots
 function createDefaultSlotGrid(): SlotInfo[][] {
   const grid: SlotInfo[][] = [];
   for (let bank = 0; bank < NUM_BANKS; bank++) {
     const bankSlots: SlotInfo[] = [];
     for (let slot = 0; slot < NUM_SLOTS; slot++) {
-      // Default all slots to Pop genre, pattern 1, 110 BPM, 4 bars
+      // Default all slots to "not loaded" state
+      // Will be populated during slot enumeration
       bankSlots.push({
-        genreNum: 0,
-        patternNum: 0,
-        genreName: GENRES[0],
-        timeSig: TIME_SIGNATURES[0]?.[0] || "4/4",
-        barLength: 4,
-        tempo: 110,
+        genreNum: -1,        // -1 indicates not loaded
+        patternNum: -1,      // -1 indicates not loaded
+        genreName: "",       // Empty until loaded
+        timeSig: "?/?",      // Unknown until loaded
+        barLength: 0,        // Unknown until loaded
+        tempo: 0,            // Unknown until loaded
+        isLoaded: false,     // Not yet queried from device
       });
     }
     grid.push(bankSlots);
@@ -162,6 +199,10 @@ const initialState: DeviceStoreState = {
   currentSlot: null,
   tempoMode: "global",  // Default to Global tempo mode
   slotGrid: createDefaultSlotGrid(),
+  patternMetadata: new Map(),
+  enumerationState: "idle",
+  enumerationProgress: 0,
+  enumerationTotal: NUM_BANKS * NUM_SLOTS, // 77
   selectedBank: null,
   selectedSlot: null,
   playingBank: null,
@@ -249,6 +290,7 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
           timeSig: currentTimeSig,
           barLength: existingSlot?.barLength ?? 4,
           tempo: existingSlot?.tempo ?? state.currentBpm ?? 110,
+          isLoaded: true,
         };
         set({
           currentGenreNum,
@@ -305,6 +347,49 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       }
     },
 
+    markSlotLoaded: (bank, slot) => {
+      const state = get();
+      if (bank >= 0 && bank < NUM_BANKS && slot >= 0 && slot < NUM_SLOTS) {
+        const newGrid = [...state.slotGrid];
+        newGrid[bank] = [...newGrid[bank]];
+        newGrid[bank][slot] = { ...newGrid[bank][slot], isLoaded: true };
+        set({ slotGrid: newGrid });
+      }
+    },
+
+    // Pattern metadata (from Type 0x69)
+    setPatternMetadata: (genreNum, patternNum, meta) => {
+      const state = get();
+      const key = `${genreNum}-${patternNum}`;
+      const newMap = new Map(state.patternMetadata);
+      newMap.set(key, {
+        genreNum,
+        patternNum,
+        ...meta,
+      });
+      set({ patternMetadata: newMap });
+    },
+
+    getPatternMetadata: (genreNum, patternNum) => {
+      const state = get();
+      const key = `${genreNum}-${patternNum}`;
+      return state.patternMetadata.get(key);
+    },
+
+    clearPatternMetadata: () => {
+      set({ patternMetadata: new Map() });
+    },
+
+    // Slot enumeration
+    setEnumerationState: (enumerationState) => set({ enumerationState }),
+
+    setEnumerationProgress: (enumerationProgress) => set({ enumerationProgress }),
+
+    incrementEnumerationProgress: () => {
+      const state = get();
+      set({ enumerationProgress: state.enumerationProgress + 1 });
+    },
+
     setTempoMode: (tempoMode) => {
       set({ tempoMode });
       // TODO: Send tempo mode change packet to device when we decode the full packet structure
@@ -318,7 +403,11 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     setPlayingProgress: (playingProgress) => set({ playingProgress }),
 
-    reset: () => set({ ...initialState, slotGrid: createDefaultSlotGrid() }),
+    reset: () => set({ 
+      ...initialState, 
+      slotGrid: createDefaultSlotGrid(),
+      patternMetadata: new Map(),
+    }),
   })
 );
 
