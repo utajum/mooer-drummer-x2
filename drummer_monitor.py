@@ -83,7 +83,9 @@ class DrummerMonitor:
         self.current_pattern = None  # Pattern number (0-10)
         self.current_time_sig = None  # Time signature (e.g., "4/4")
         self.current_bar_length = None  # Bar length (1, 2, 4, 8)
-        self.current_bank = None  # Bank number (0-6)
+        self.current_bank = None  # Bank number (0-10, 11 banks total)
+        self.current_slot = None  # Slot number (0-6, 7 slots per bank)
+        self.tempo_mode = None  # "Global" or "Parts"
 
     def timestamp(self):
         """Get current timestamp string"""
@@ -251,35 +253,36 @@ class DrummerMonitor:
                     except:
                         pass
 
-        # Type 0x02: Status
+        # Type 0x02: Status (includes Mode 0x9A tempo mode indicator)
         elif pkt_type == 0x02:
             state_byte = data[4]
-            # Only accept definitive RUNNING (0x95) or STOPPED (0x92) states
-            # Ignore intermediate states like 0x9a (transition)
-            # Use the FIRST valid state we see (the actual current state)
-            if state_byte == 0x92 and self.current_state is None:
-                self.current_state = "STOPPED"
-            elif state_byte == 0x95 and self.current_state is None:
-                self.current_state = "RUNNING"
 
             parsed = self.parse_packet(data)
-            if parsed and parsed["type"] == "STATUS":
-                self.current_beat_position = parsed["beat_position"]
-                if parsed["bar_length"]:
-                    self.current_bar_length = parsed["bar_length"]
+            if parsed:
+                if parsed["type"] == "TEMPO_MODE":
+                    # Mode 0x9A: Global/Parts tempo mode (NEW in v1.0)
+                    self.tempo_mode = parsed["mode"]
+                    return
+
+                if parsed["type"] == "STATUS":
+                    # Only accept definitive RUNNING (0x95) or STOPPED (0x92) states
+                    # Ignore intermediate states
+                    if state_byte == 0x92 and self.current_state is None:
+                        self.current_state = "STOPPED"
+                    elif state_byte == 0x95 and self.current_state is None:
+                        self.current_state = "RUNNING"
+
+                    self.current_beat_position = parsed["beat_position"]
+                    if parsed["bar_length"]:
+                        self.current_bar_length = parsed["bar_length"]
 
         # Type 0x03: Settings
         elif pkt_type == 0x03:
             parsed = self.parse_packet(data)
             if parsed:
                 if parsed["type"] == "BPM_CHANGE":
-                    bpm = parsed["bpm"]
-                    # Handle BPM wrap-around (BPM range is 40-260)
-                    # Values 0-4 are actually 256-260 (wrapped)
-                    # On startup (current_bpm is None), any value < 40 must be wrapped
-                    if bpm < 40:
-                        bpm += 256
-                    self.current_bpm = bpm
+                    # BPM is now 16-bit little-endian, no wrap-around needed
+                    self.current_bpm = parsed["bpm"]
                 elif parsed["type"] == "GENRE_PATTERN":
                     self.current_genre_num = parsed["genre_num"]
                     self.current_genre = parsed["genre_name"]
@@ -288,8 +291,9 @@ class DrummerMonitor:
                     self.current_time_sig = get_time_signature(
                         self.current_genre_num, self.current_pattern
                     )
-                elif parsed["type"] == "BANK_CHANGE":
+                elif parsed["type"] == "BANK_SLOT_CHANGE":
                     self.current_bank = parsed["bank"]
+                    # Note: slot is also in the packet but we track it separately
 
         # Type 0x69: Extended Status
         elif pkt_type == 0x69:
@@ -311,8 +315,16 @@ class DrummerMonitor:
         packet_type = data[2]
 
         # Type 02: Status packet (has run/stop state, beat position, time signature, and bar length)
+        # Also handles Mode 0x9A (Global/Parts tempo mode) - NEW in v1.0
         if packet_type == 0x02:
             state_byte = data[4]
+
+            # Mode 0x9A: Global/Parts tempo mode indicator (NEW in v1.0)
+            if state_byte == 0x9A:
+                tempo_mode = data[5]
+                mode_str = "Global" if tempo_mode == 0x00 else "Parts"
+                return {"type": "TEMPO_MODE", "mode": mode_str, "raw_data": data}
+
             beat_position = data[
                 5
             ]  # Beat position counter (increments during playback)
@@ -345,9 +357,11 @@ class DrummerMonitor:
         elif packet_type == 0x03:
             mode_byte = data[4]
 
-            # Mode 0x96: BPM change
+            # Mode 0x96: BPM change (16-bit little-endian)
             if mode_byte == 0x96:
-                bpm = data[5]
+                bpm_lo = data[5]
+                bpm_hi = data[6]
+                bpm = bpm_lo + (bpm_hi * 256)
                 return {"type": "BPM_CHANGE", "bpm": bpm, "raw_data": data}
 
             # Mode 0x93: Genre/Pattern change
@@ -363,11 +377,17 @@ class DrummerMonitor:
                     "raw_data": data,
                 }
 
-            # Mode 0x91: Bank change
+            # Mode 0x91: Bank/Slot change
             elif mode_byte == 0x91:
-                # Bank is in byte 6 (byte 5 is always 0x00)
-                bank_num = data[6]
-                return {"type": "BANK_CHANGE", "bank": bank_num, "raw_data": data}
+                # Byte 5 = Bank, Byte 6 = Slot
+                bank_num = data[5]
+                slot_num = data[6]
+                return {
+                    "type": "BANK_SLOT_CHANGE",
+                    "bank": bank_num,
+                    "slot": slot_num,
+                    "raw_data": data,
+                }
 
             # Mode 0x94: Pattern confirmation (follows 0x93, can ignore for display)
             elif mode_byte == 0x94:
@@ -588,14 +608,18 @@ class DrummerMonitor:
 
                     self.display_current_status()
 
-                # Handle Bank change
-                elif parsed["type"] == "BANK_CHANGE":
+                # Handle Bank/Slot change
+                elif parsed["type"] == "BANK_SLOT_CHANGE":
                     bank_raw = parsed["bank"]
+                    slot_raw = parsed["slot"]
                     bank_display = bank_raw + 1  # Convert 0-6 to 1-7 for display
+                    slot_display = slot_raw + 1  # Convert 0-6 to 1-7 for display
                     if bank_raw != self.current_bank:
                         self.current_bank = bank_raw
                         timestamp = self.timestamp()
-                        print(f"\n{timestamp}  BANK     {bank_display}")
+                        print(
+                            f"\n{timestamp}  BANK/SLOT  Bank {bank_display}, Slot {slot_display}"
+                        )
                         self.display_current_status()
 
                 # Ignore confirmation packets (0x94, 0x97)
