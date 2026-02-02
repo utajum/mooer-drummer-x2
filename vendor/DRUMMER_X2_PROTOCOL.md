@@ -1,8 +1,8 @@
 # MOOER DRUMMER X2 - USB HID Protocol Documentation
 
-**Version**: 1.0  
+**Version**: 1.1  
 **Date**: February 2, 2026  
-**Status**: Reverse-engineered protocol (unofficial) - 11 banks confirmed, tempo modes documented!
+**Status**: Reverse-engineered protocol (unofficial) - 11 banks confirmed, tempo mode status decoded!
 
 ---
 
@@ -505,7 +505,8 @@ AA 55 03 00 93 02 05 26 C1 09 05 04 04 6E 00 04 00 00 00 04 ...
 | `0x96` | BPM_CHANGE          | Type 0x03        | Tempo/BPM changed                        |
 | `0x97` | TIMESIG_UPDATE      | Type 0x03        | Time signature updated                   |
 | `0x98` | EXTENDED_STATUS     | Type 0x69        | Extended status mode byte                |
-| `0x9a` | TRANSITION          | Type 0x02        | State transition (brief)                 |
+| `0x9a` | TEMPO_MODE_STATUS   | Type 0x02        | Tempo mode status (byte 5: 0=Global, 1=Parts) |
+| `0x9c` | TEMPO_MODE_CMD      | Type 0x01        | Tempo mode toggle command (partially decoded) |
 
 **Note**: Type 0x03 packets often come in sequences (e.g., 0x93 → 0x94 → 0x97 when changing genre).
 
@@ -1084,16 +1085,52 @@ async function changeSlotGraceful(bank: number, slot: number): Promise<void> {
 
 ### Tempo Mode (Global vs Parts)
 
-**NEW (v1.0)**: The device supports two tempo modes:
+**UPDATED (v1.1)**: The device supports two tempo modes:
 
 | Mode | Description |
 |------|-------------|
 | **Global** | Single BPM applies to all 77 slots |
 | **Parts** | Each slot can have its own independent BPM |
 
-**Observed Packet** (Type 0x01, Mode 0x9C):
+#### Tempo Mode Status Packet (CONFIRMED)
 
-Found in capture at offset 0x29270 when toggling between Global and Parts:
+**Type 0x02, Mode 0x9A** - Contains the current tempo mode in **byte 5**:
+
+```
+Offset  0   1   2   3   4   5   6   7   8+
+        ┌───┬───┬───┬───┬───┬───┬───┬───┬────────────────
+Bytes   │AA │55 │02 │00 │9A │MD │   │   │ Additional data
+        └───┴───┴───┴───┴───┴───┴───┴───┴────────────────
+Field   │ Magic │Typ│Res│Mod│TM │ CRC/Timing │
+```
+
+**Byte 5 (Tempo Mode)**:
+| Value | Mode |
+|-------|------|
+| `0x00` | **Global** - Single BPM for all slots |
+| `0x01` | **Parts** - Per-slot independent BPM |
+
+**Example Packets**:
+
+*Global Mode*:
+```hex
+AA 55 02 00 9A 00 E5 B7 84 DF ...
+               ^^
+               Tempo Mode = Global (0x00)
+```
+
+*Parts Mode*:
+```hex
+AA 55 02 00 9A 01 F5 96 40 09 ...
+               ^^
+               Tempo Mode = Parts (0x01)
+```
+
+#### Tempo Mode Toggle Command (Partially Decoded)
+
+**Type 0x01, Mode 0x9C** - Observed when toggling between Global and Parts:
+
+Found in capture at offset 0x29270:
 ```hex
 AA 55 01 00 9C 8A FA 00 CF 03 00 00 B8 00 00 00 9E 03 ...
       ^^ ^^ ^^
@@ -1102,7 +1139,7 @@ AA 55 01 00 9C 8A FA 00 CF 03 00 00 B8 00 00 00 9E 03 ...
       Type = 0x01
 ```
 
-**Status**: Partially decoded. The packet structure for switching between Global and Parts modes needs more capture analysis to fully document. See `REVERSE_ENGINEERING_NOTES.md` for details.
+**Status**: Toggle command structure not fully decoded. The status packet (Type 0x02, Mode 0x9A) reliably reports the current mode. See `REVERSE_ENGINEERING_NOTES.md` for ongoing analysis.
 
 **Implementation Note**: When in Parts mode, the device stores per-slot tempo in the Type 0x69 extended status packet (8 bytes per slot, byte 7 = tempo).
 
@@ -1326,7 +1363,15 @@ This documentation is the result of independent reverse engineering for interope
 
 ## Changelog
 
-### v1.0 - 2026-02-02 (Current)
+### v1.1 - 2026-02-02 (Current)
+- **CONFIRMED**: Tempo Mode Status packet fully decoded!
+  - Type 0x02, Mode 0x9A contains tempo mode in byte 5
+  - Byte 5 = 0x00 → Global mode (single BPM for all slots)
+  - Byte 5 = 0x01 → Parts mode (per-slot BPM)
+- Added `TEMPO_MODE_STATUS` (0x9A) and `TEMPO_MODE_CMD` (0x9C) to state values table
+- Updated Tempo Mode section with confirmed status packet structure and examples
+
+### v1.0 - 2026-02-02
 - **MAJOR DISCOVERY**: Device has **11 banks**, not 7!
   - Bank indices 0x00-0x0A confirmed in Type 0x69 packet analysis
   - Total slots: 11 banks × 7 slots = **77 presets**

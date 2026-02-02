@@ -680,6 +680,21 @@ button:hover::before {
     0 0 10px rgba(249, 240, 2, 0.5);
 }
 
+/* Tempo Mode Display */
+.data-value.mode-global {
+  color: var(--neon-cyan);
+  text-shadow:
+    0 0 5px var(--neon-cyan),
+    0 0 10px rgba(0, 255, 255, 0.5);
+}
+
+.data-value.mode-parts {
+  color: var(--neon-magenta);
+  text-shadow:
+    0 0 5px var(--neon-magenta),
+    0 0 10px rgba(255, 0, 255, 0.5);
+}
+
 /* Beat Display */
 .beat-display {
   display: flex;

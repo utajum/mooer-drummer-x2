@@ -106,9 +106,13 @@ function handleDeviceInfo(packet: Uint8Array): void {
   addOutput(`Device: ${name || "Unknown"}, Firmware: ${firmware}`, "INFO");
 }
 
+// Tempo mode status mode byte (Type 0x02, Mode 0x9A)
+const STATE_TEMPO_MODE_STATUS = 0x9a;
+
 /**
  * Handle Type 0x02: Status packet
  * Contains running state, beat position, time signature, bar length
+ * Also handles Mode 0x9A for tempo mode status
  */
 function handleStatusPacket(packet: Uint8Array): void {
   if (packet.length < 9) return;
@@ -119,6 +123,35 @@ function handleStatusPacket(packet: Uint8Array): void {
   const stateByte = packet[4];
   const beatPos = packet[5];
   const timeSigByte = packet[8];
+
+  // Check for tempo mode status packet (Mode 0x9A)
+  // Byte 5 indicates: 0x00 = Global, 0x01 = Parts
+  if (stateByte === STATE_TEMPO_MODE_STATUS) {
+    const tempoModeValue = packet[5];
+    const newMode = tempoModeValue === 0x01 ? "parts" : "global";
+    
+    // Log the mode
+    if (state.tempoMode !== newMode) {
+      addOutput(`Tempo Mode changed: ${newMode === "global" ? "Global" : "Parts"}`, "SETTINGS_CHANGE");
+    } else {
+      addOutput(`Tempo Mode: ${newMode === "global" ? "Global" : "Parts"}`, "INFO");
+    }
+    
+    // Update store (will trigger subscribers only if value changed)
+    deviceStore.getState().setTempoMode(newMode);
+    
+    // Also directly update the UI element (in case store value didn't change)
+    const tempoModeEl = document.getElementById("tempoModeDisplay");
+    if (tempoModeEl) {
+      const displayText = newMode === "global" ? "Global" : "Parts";
+      tempoModeEl.textContent = displayText;
+      tempoModeEl.className = newMode === "global" 
+        ? "data-value mode-global" 
+        : "data-value mode-parts";
+    }
+    
+    return; // This is a separate packet type, don't continue with state parsing
+  }
 
   // Parse state: 0x92 = STOPPED, 0x95 = RUNNING
   if (!state.connectionComplete) {

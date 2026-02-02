@@ -247,6 +247,18 @@ export function initUISubscriptions(): void {
           state.currentSlot !== null ? (state.currentSlot + 1).toString() : "-";
     }
 
+    // Update tempo mode display
+    if (state.tempoMode !== prevState.tempoMode) {
+      const tempoModeEl = document.getElementById("tempoModeDisplay");
+      if (tempoModeEl) {
+        const displayText = state.tempoMode === "global" ? "Global" : "Parts";
+        tempoModeEl.textContent = displayText;
+        tempoModeEl.className = state.tempoMode === "global" 
+          ? "data-value mode-global" 
+          : "data-value mode-parts";
+      }
+    }
+
     // Update play button enabled state based on connection
     if (state.device !== prevState.device) {
       const playBtn = document.getElementById(
@@ -254,6 +266,28 @@ export function initUISubscriptions(): void {
       ) as HTMLButtonElement;
       if (playBtn) {
         playBtn.disabled = !state.device || !state.device.opened;
+      }
+      
+      // When device disconnects, reset tempo mode to "-"
+      if (!state.device || !state.device.opened) {
+        const tempoModeEl = document.getElementById("tempoModeDisplay");
+        if (tempoModeEl) {
+          tempoModeEl.textContent = "-";
+          tempoModeEl.className = "data-value";
+        }
+      }
+    }
+    
+    // When connection initialization completes, update tempo mode display
+    // This ensures the UI shows the correct mode even if no change event fired
+    if (state.connectionComplete && !prevState.connectionComplete) {
+      const tempoModeEl = document.getElementById("tempoModeDisplay");
+      if (tempoModeEl) {
+        const displayText = state.tempoMode === "global" ? "Global" : "Parts";
+        tempoModeEl.textContent = displayText;
+        tempoModeEl.className = state.tempoMode === "global" 
+          ? "data-value mode-global" 
+          : "data-value mode-parts";
       }
     }
   });
@@ -294,6 +328,7 @@ export function clearDeviceInfo(): void {
     maxBeat: "-",
     deviceName: "-",
     firmwareVersion: "-",
+    tempoModeDisplay: "-",
   };
 
   for (const [id, value] of Object.entries(elements)) {
