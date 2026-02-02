@@ -205,6 +205,10 @@ export const CMD_MODE_PLAY_STOP = 0x92; // Play/Stop control
 export const CMD_MODE_PATTERN = 0x93; // Change pattern for current slot
 export const CMD_MODE_BPM = 0x96; // Change tempo
 
+// Tempo mode (Global vs Parts) - Type 0x01 packet
+// Observed in captures: aa55 01 00 9c ...
+export const CMD_TEMPO_MODE = 0x9c; // Global/Parts tempo mode toggle
+
 // Play/Stop command bytes
 export const CMD_PLAY = 0x01;
 export const CMD_STOP = 0x00;
@@ -217,7 +221,9 @@ export const MIN_BPM = 10;
 export const MAX_BPM = 360;
 
 // Grid dimensions
-export const NUM_BANKS = 7;
+// CORRECTED: Device has 11 banks (confirmed via Type 0x69 packet analysis)
+// Bank indices 0x00-0x0A visible in extended status packets
+export const NUM_BANKS = 11;
 export const NUM_SLOTS = 7;
 export const NUM_PATTERNS = 11;
 export const NUM_GENRES = 11;

@@ -15,12 +15,17 @@ import {
 
 export type DeviceState = "RUNNING" | "STOPPED" | null;
 
+// Tempo mode: Global = single BPM for all slots, Parts = per-slot BPM
+export type TempoMode = "global" | "parts";
+
 // Slot info structure
 export interface SlotInfo {
   genreNum: number;
   patternNum: number;
   genreName: string;
   timeSig: string;
+  barLength: number;  // 1, 2, 4, or 8 bars
+  tempo: number;      // Per-slot tempo (used in Parts mode)
 }
 
 export interface DeviceStoreState {
@@ -51,7 +56,13 @@ export interface DeviceStoreState {
   currentBank: number | null;
   currentSlot: number | null;
 
-  // Slot grid (7 banks x 7 slots)
+  // Tempo mode (Global vs Parts)
+  // Global: single BPM applies to all slots
+  // Parts: each slot can have its own BPM
+  tempoMode: TempoMode;
+
+  // Slot grid (11 banks x 7 slots = 77 total slots)
+  // CORRECTED: Device has 11 banks, not 7
   slotGrid: SlotInfo[][];
 
   // UI selection state (for clicking on grid)
@@ -93,6 +104,10 @@ export interface DeviceStoreActions {
   // Slot grid updates
   setSlotInfo: (bank: number, slot: number, info: SlotInfo) => void;
   initializeSlotGrid: () => void;
+  populateSlotGrid: (grid: SlotInfo[][]) => void;
+
+  // Tempo mode
+  setTempoMode: (mode: TempoMode) => void;
 
   // UI selection
   setSelectedBankSlot: (bank: number | null, slot: number | null) => void;
@@ -106,17 +121,20 @@ export interface DeviceStoreActions {
 }
 
 // Create default slot grid with Pop patterns
+// Grid is 11 banks x 7 slots = 77 total slots
 function createDefaultSlotGrid(): SlotInfo[][] {
   const grid: SlotInfo[][] = [];
   for (let bank = 0; bank < NUM_BANKS; bank++) {
     const bankSlots: SlotInfo[] = [];
     for (let slot = 0; slot < NUM_SLOTS; slot++) {
-      // Default all slots to Pop genre, pattern 1
+      // Default all slots to Pop genre, pattern 1, 110 BPM, 4 bars
       bankSlots.push({
         genreNum: 0,
         patternNum: 0,
         genreName: GENRES[0],
         timeSig: TIME_SIGNATURES[0]?.[0] || "4/4",
+        barLength: 4,
+        tempo: 110,
       });
     }
     grid.push(bankSlots);
@@ -142,6 +160,7 @@ const initialState: DeviceStoreState = {
   currentBarLength: null,
   currentBank: null,
   currentSlot: null,
+  tempoMode: "global",  // Default to Global tempo mode
   slotGrid: createDefaultSlotGrid(),
   selectedBank: null,
   selectedSlot: null,
@@ -222,11 +241,14 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       if (state.currentBank !== null && state.currentSlot !== null) {
         const newGrid = [...state.slotGrid];
         newGrid[state.currentBank] = [...newGrid[state.currentBank]];
+        const existingSlot = newGrid[state.currentBank][state.currentSlot];
         newGrid[state.currentBank][state.currentSlot] = {
           genreNum: currentGenreNum,
           patternNum: currentPattern,
           genreName: currentGenre,
           timeSig: currentTimeSig,
+          barLength: existingSlot?.barLength ?? 4,
+          tempo: existingSlot?.tempo ?? state.currentBpm ?? 110,
         };
         set({
           currentGenreNum,
@@ -271,6 +293,21 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     initializeSlotGrid: () => {
       set({ slotGrid: createDefaultSlotGrid() });
+    },
+
+    populateSlotGrid: (grid) => {
+      // Populate slot grid from device data (e.g., from Type 0x69 packet)
+      // Validate grid dimensions
+      if (grid.length === NUM_BANKS && grid.every(bank => bank.length === NUM_SLOTS)) {
+        set({ slotGrid: grid });
+      } else {
+        console.warn('Invalid slot grid dimensions, expected', NUM_BANKS, 'x', NUM_SLOTS);
+      }
+    },
+
+    setTempoMode: (tempoMode) => {
+      set({ tempoMode });
+      // TODO: Send tempo mode change packet to device when we decode the full packet structure
     },
 
     setSelectedBankSlot: (selectedBank, selectedSlot) =>

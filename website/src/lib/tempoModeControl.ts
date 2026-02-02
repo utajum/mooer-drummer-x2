@@ -1,15 +1,23 @@
 // MOOER DRUMMER X2 - Tempo Mode Control (Global vs Parts)
 // Handles tempo mode switching and save commands
+//
+// NOTE: The exact packet structure for tempo mode changes is still being
+// reverse-engineered. See REVERSE_ENGINEERING_NOTES.md for details.
 
-import { deviceStore, getDeviceState, subscribeDevice } from "../stores/deviceStore";
-import { createSettingsPacket, CMD_MODE_GLOBAL_PARTS } from "./config";
+import { deviceStore, getDeviceState, subscribeDevice, type TempoMode } from "../stores/deviceStore";
+import { CMD_TEMPO_MODE } from "./config";
 import { addOutput } from "./uiHelpers";
 
 /**
  * Send a tempo mode change command to the device (Global or Parts)
- * Mode 0x9A with byte5: 0x00 = Global, 0x01 = Parts
+ * 
+ * EXPERIMENTAL: Based on capture analysis, tempo mode appears to use:
+ * - Type 0x01 packet with mode byte 0x9C
+ * - Exact byte structure for Global vs Parts still unknown
+ * 
+ * See captures/change parts tempo... for raw data
  */
-export async function sendTempoModeCommand(mode: "Global" | "Parts"): Promise<void> {
+export async function sendTempoModeCommand(mode: TempoMode): Promise<void> {
   const state = getDeviceState();
   if (!state.device || !state.device.opened) {
     addOutput("Device not connected", "ERROR");
@@ -17,14 +25,21 @@ export async function sendTempoModeCommand(mode: "Global" | "Parts"): Promise<vo
   }
 
   try {
-    // Create packet: Type 0x03, Mode 0x9A, byte5 = 0x00 (Global) or 0x01 (Parts)
-    const modeValue = mode === "Global" ? 0x00 : 0x01;
-    const packet = createSettingsPacket(CMD_MODE_GLOBAL_PARTS, [modeValue, 0x00]);
+    // Create packet: Type 0x01, Mode 0x9C (Tempo Mode)
+    // NOTE: This is experimental - packet structure not fully decoded
+    const packet = new Uint8Array(64);
+    packet[0] = 0xaa;
+    packet[1] = 0x55;
+    packet[2] = 0x01; // Type 0x01
+    packet[3] = 0x00;
+    packet[4] = CMD_TEMPO_MODE; // 0x9C
+    // TODO: Add mode-specific bytes when we decode the full structure
+    // From capture: 8A FA 00 CF 03 00 00 B8 00 ...
     
     await state.device.sendReport(0, packet as BufferSource);
     
     addOutput(
-      `Sent tempo mode change: ${mode} (0x9A byte5=${modeValue})`,
+      `Sent tempo mode change: ${mode} (Type 0x01 Mode 0x9C) - EXPERIMENTAL`,
       "SETTINGS_CHANGE",
       packet
     );
@@ -86,7 +101,7 @@ export async function sendSaveCommand(): Promise<void> {
  */
 export async function toggleTempoMode(): Promise<void> {
   const state = getDeviceState();
-  const newMode = state.tempoMode === "Global" ? "Parts" : "Global";
+  const newMode: TempoMode = state.tempoMode === "global" ? "parts" : "global";
   await sendTempoModeCommand(newMode);
 }
 
@@ -115,8 +130,10 @@ export function subscribeTempoModeControl(): void {
     if (state.tempoMode !== prevState.tempoMode) {
       const modeDisplay = document.getElementById("tempoModeDisplay");
       if (modeDisplay) {
-        modeDisplay.textContent = state.tempoMode;
-        modeDisplay.className = state.tempoMode === "Global" 
+        // Capitalize for display: "global" -> "Global"
+        const displayText = state.tempoMode.charAt(0).toUpperCase() + state.tempoMode.slice(1);
+        modeDisplay.textContent = displayText;
+        modeDisplay.className = state.tempoMode === "global" 
           ? "status-value mode-global" 
           : "status-value mode-parts";
       }

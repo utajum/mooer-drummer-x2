@@ -1,8 +1,8 @@
 # MOOER DRUMMER X2 - USB HID Protocol Documentation
 
-**Version**: 0.9  
-**Date**: February 1, 2026  
-**Status**: Reverse-engineered protocol (unofficial) - BPM 16-bit encoding confirmed!
+**Version**: 1.0  
+**Date**: February 2, 2026  
+**Status**: Reverse-engineered protocol (unofficial) - 11 banks confirmed, tempo modes documented!
 
 ---
 
@@ -262,34 +262,66 @@ AA 55 31 00 00 64 72 75 6D 6D 65 72 20 78 32 00 ...
 
 ---
 
-#### Type `0x69` - Extended Status Response
+#### Type `0x69` - Extended Status Response (Slot Grid Data)
 
-**Purpose**: Extended status information (sent in response to Type 0x02 request)
+**Purpose**: Extended status information containing full slot grid data (77 slots). Sent in response to Type 0x02 request.
 
-**Structure**:
+**UPDATED (v1.0)**: This packet contains per-slot configuration data for all 11 banks × 7 slots.
+
+**Header Structure**:
 ```
-Offset  0   1   2   3   4   5   6   7   8   9   ...
-        ┌───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬─────
-Bytes   │AA │55 │69 │02 │98 │78 │00 │08 │00 │09 │ ...
-        └───┴───┴───┴───┴───┴───┴───┴───┴───┴───┴─────
-Field   │ Magic │Typ│??│Mod│BPM│    Extended data   │
+Offset  0   1   2   3   4   5   6+
+        ┌───┬───┬───┬───┬───┬───┬────────────────────
+Bytes   │AA │55 │69 │02 │98 │78 │ Slot Data (616 bytes)
+        └───┴───┴───┴───┴───┴───┴────────────────────
+Field   │ Magic │Typ│Sub│Mod│BPM│ 77 × 8-byte records
 ```
 
-**Fields**:
+**Header Fields**:
 - **Bytes 0-1**: Magic header `0xAA 0x55`
 - **Byte 2**: Packet type `0x69`
-- **Byte 3**: Unknown (`0x02` observed)
+- **Byte 3**: Subtype (`0x02` observed)
 - **Byte 4**: Mode byte (`0x98` observed)
-- **Byte 5**: BPM value (e.g., `0x78` = 120 BPM)
-- **Bytes 6+**: Extended status data
+- **Byte 5**: Global BPM value (e.g., `0x78` = 120 BPM)
+- **Bytes 6+**: Slot data (77 records × 8 bytes = 616 bytes)
 
-**Example Response**:
-```hex
-AA 55 69 02 98 78 00 08 00 09 ...
-             ^^ ^^
-             |  BPM=120 (0x78)
-             Mode=0x98
+**Slot Record Structure** (8 bytes per slot):
 ```
+Offset  0   1   2   3   4   5   6   7
+        ┌───┬───┬───┬───┬───┬───┬───┬───┐
+Bytes   │00 │BAR│00 │BNK│SLT│TSN│TSD│TMP│
+        └───┴───┴───┴───┴───┴───┴───┴───┘
+```
+
+| Byte | Field | Description | Values |
+|------|-------|-------------|--------|
+| 0 | Reserved | Always 0x00 | `0x00` |
+| 1 | Bar Code | Bar length encoding | `0x01`=?, `0x02`=1bar, `0x04`=4bar, `0x08`=8bar |
+| 2 | Reserved | Always 0x00 | `0x00` |
+| 3 | Bank | Bank index | `0x00`-`0x0A` (0-10) |
+| 4 | Slot/Pattern | Slot or pattern index | `0x00`-`0x09` (needs verification) |
+| 5 | TimeSig Num | Time signature numerator | `3`, `4`, `6` |
+| 6 | TimeSig Denom | Time signature denominator | `4`, `8` |
+| 7 | Tempo | Slot tempo (BPM) | 40-260 |
+
+**Observed Tempo Values**:
+- `0x64` = 100 BPM
+- `0x6E` = 110 BPM
+- `0x7C` = 124 BPM
+- `0x82` = 130 BPM
+- `0x88` = 136 BPM
+- `0x8C` = 140 BPM
+- `0xA0` = 160 BPM
+
+**Example Response** (first slot record):
+```hex
+AA 55 69 02 98 78  00 08 00 09 05 04 04 6E ...
+                   ^^^^^^^^^^^^^^^^^^^^^^
+                   Slot record: bar=8bar, bank=9, slot?=5, 
+                                timesig=4/4, tempo=110
+```
+
+**Note**: The slot data spans multiple 64-byte USB packets. Records are NOT in sequential bank/slot order. See `REVERSE_ENGINEERING_NOTES.md` for analysis details and open questions.
 
 ---
 
@@ -903,11 +935,11 @@ time_sig = get_time_signature(6, 10)  # Returns "7/8"
 
 ### Bank/Slot Selection
 
-**CORRECTED (v0.9)**: Bank and slot are both in the same packet!
+**CORRECTED (v1.0)**: Bank and slot are both in the same packet! Device has **11 banks**, not 7!
 
 **Encoding**:
 - Location: Packet type 0x03, mode byte = 0x91
-- **Byte 5**: Bank number (0-6, representing Banks 1-7)
+- **Byte 5**: Bank number (0-10, representing Banks 1-11)
 - **Byte 6**: Slot number (0-6, representing Slots 1-7)
 
 **Packet Structure**:
@@ -915,7 +947,7 @@ time_sig = get_time_signature(6, 10)  # Returns "7/8"
 AA 55 03 00 91 <bank> <slot> <crc_hi> <crc_lo> 00 00 ... (64 bytes)
 ```
 
-**Bank Numbers** (0-indexed in protocol, display as 1-7):
+**Bank Numbers** (0-indexed in protocol, display as 1-11):
 ```
 0x00 (0)  → Bank 1
 0x01 (1)  → Bank 2
@@ -924,6 +956,10 @@ AA 55 03 00 91 <bank> <slot> <crc_hi> <crc_lo> 00 00 ... (64 bytes)
 0x04 (4)  → Bank 5
 0x05 (5)  → Bank 6
 0x06 (6)  → Bank 7
+0x07 (7)  → Bank 8
+0x08 (8)  → Bank 9
+0x09 (9)  → Bank 10
+0x0A (10) → Bank 11
 ```
 
 **Slot Numbers** (0-indexed in protocol, display as 1-7):
@@ -954,7 +990,8 @@ crc = crc16_genibus([0x03, 0x00, 0x91, 0x04, 0x01])  # = 0x82C1
 ```
 
 **Important Notes**:
-- Device has exactly **7 banks** and **7 slots** (49 total presets)
+- Device has exactly **11 banks** and **7 slots** (77 total presets)
+- Bank indices 0x00-0x0A confirmed via Type 0x69 extended status packet analysis
 - Both bank AND slot are sent in the same packet
 - Each slot remembers its own genre/pattern selection
 - When switching slots, the device recalls that slot's genre/pattern
@@ -995,6 +1032,32 @@ async function changeSlotGraceful(bank: number, slot: number): Promise<void> {
 ```
 
 **Note**: The device does NOT support a "queue next slot" command. The timing must be handled by the host application.
+
+---
+
+### Tempo Mode (Global vs Parts)
+
+**NEW (v1.0)**: The device supports two tempo modes:
+
+| Mode | Description |
+|------|-------------|
+| **Global** | Single BPM applies to all 77 slots |
+| **Parts** | Each slot can have its own independent BPM |
+
+**Observed Packet** (Type 0x01, Mode 0x9C):
+
+Found in capture at offset 0x29270 when toggling between Global and Parts:
+```hex
+AA 55 01 00 9C 8A FA 00 CF 03 00 00 B8 00 00 00 9E 03 ...
+      ^^ ^^ ^^
+      |  |  Mode byte = 0x9C (Tempo Mode command)
+      |  Reserved = 0x00
+      Type = 0x01
+```
+
+**Status**: Partially decoded. The packet structure for switching between Global and Parts modes needs more capture analysis to fully document. See `REVERSE_ENGINEERING_NOTES.md` for details.
+
+**Implementation Note**: When in Parts mode, the device stores per-slot tempo in the Type 0x69 extended status packet (8 bytes per slot, byte 7 = tempo).
 
 ---
 
@@ -1216,7 +1279,22 @@ This documentation is the result of independent reverse engineering for interope
 
 ## Changelog
 
-### v0.9 - 2026-02-01 (Current)
+### v1.0 - 2026-02-02 (Current)
+- **MAJOR DISCOVERY**: Device has **11 banks**, not 7!
+  - Bank indices 0x00-0x0A confirmed in Type 0x69 packet analysis
+  - Total slots: 11 banks × 7 slots = **77 presets**
+- **NEW**: Documented Tempo Mode (Global vs Parts)
+  - Type 0x01 packet with mode byte 0x9C
+  - Global mode: single BPM for all slots
+  - Parts mode: per-slot independent BPM
+- **EXPANDED**: Type 0x69 Extended Status packet documentation
+  - Contains full 77-slot grid data (616 bytes)
+  - 8-byte records per slot with bar length, bank, time sig, tempo
+  - Records are NOT in sequential order
+- Created `REVERSE_ENGINEERING_NOTES.md` for ongoing analysis
+- Updated bank/slot documentation with correct 11-bank count
+
+### v0.9 - 2026-02-01
 - **MAJOR DISCOVERY**: BPM is 16-bit little-endian, NOT single byte with wrap-around!
   - Byte 5 = BPM low byte, Byte 6 = BPM high byte
   - Formula: `BPM = byte5 + (byte6 * 256)`
@@ -1323,6 +1401,6 @@ This documentation is the result of independent reverse engineering for interope
 
 ---
 
-**Document Version**: 0.9  
-**Last Updated**: February 1, 2026  
-**Status**: BPM 16-bit encoding confirmed, slot change modes documented!
+**Document Version**: 1.0  
+**Last Updated**: February 2, 2026  
+**Status**: 11 banks confirmed, tempo mode (Global/Parts) identified!
