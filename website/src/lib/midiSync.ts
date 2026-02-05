@@ -88,7 +88,7 @@ export function startMIDIClock(bpm: number): void {
   const timerInterval = 2;
 
   // Start the timer
-  clockTimer = window.setInterval(clockTick, timerInterval);
+  clockTimer = globalThis.setInterval(clockTick, timerInterval) as unknown as number;
 
   // Send first tick immediately
   clockTick();
@@ -267,12 +267,10 @@ export function onMIDIOutputChange(event: Event): void {
       sendMIDIStart();
       startMIDIClock(deviceState.currentBpm);
     }
-  } else {
+  } else if (connectBtn) {
     // No device selected
-    if (connectBtn) {
-      connectBtn.textContent = "Connect";
-      connectBtn.className = "btn-primary";
-    }
+    connectBtn.textContent = "Connect";
+    connectBtn.className = "btn-primary";
   }
 }
 

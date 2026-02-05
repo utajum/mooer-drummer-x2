@@ -126,9 +126,9 @@ export function getGenreName(genreNum: number | null): string {
  * @returns Number of beats per bar (numerator of time signature)
  */
 export function getBeatsPerBar(timeSig: string): number {
-  const match = timeSig.match(/^(\d+)\//);
+  const match = /^(\d+)\//.exec(timeSig);
   if (match) {
-    return parseInt(match[1], 10);
+    return Number.parseInt(match[1], 10);
   }
   return 4; // Default to 4/4
 }
@@ -203,37 +203,39 @@ export function createStateRequestPacket(): Uint8Array {
 }
 
 /**
- * Create a Type 0x02 Play/Stop control packet
- * Structure: AA 55 02 00 92 <play/stop> <extra bytes>
+ * Create a Type 0x02 Play control packet
+ * Structure: AA 55 02 00 92 01 7C 3F 00 00 00 00
  */
-export function createPlayStopPacket(isPlay: boolean): Uint8Array {
-  if (isPlay) {
-    // Play packet: AA 55 02 00 92 01 7C 3F 00 00 00 00
-    return buildPacket(0x02, [
-      0x00,
-      CMD_MODE_PLAY_STOP,
-      CMD_PLAY,
-      0x7c,
-      0x3f,
-      0x00,
-      0x00,
-      0x00,
-      0x00,
-    ]);
-  } else {
-    // Stop packet: AA 55 02 00 92 00 6C 1E 10 3D DB 68
-    return buildPacket(0x02, [
-      0x00,
-      CMD_MODE_PLAY_STOP,
-      CMD_STOP,
-      0x6c,
-      0x1e,
-      0x10,
-      0x3d,
-      0xdb,
-      0x68,
-    ]);
-  }
+export function createPlayPacket(): Uint8Array {
+  return buildPacket(0x02, [
+    0x00,
+    CMD_MODE_PLAY_STOP,
+    CMD_PLAY,
+    0x7c,
+    0x3f,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+  ]);
+}
+
+/**
+ * Create a Type 0x02 Stop control packet
+ * Structure: AA 55 02 00 92 00 6C 1E 10 3D DB 68
+ */
+export function createStopPacket(): Uint8Array {
+  return buildPacket(0x02, [
+    0x00,
+    CMD_MODE_PLAY_STOP,
+    CMD_STOP,
+    0x6c,
+    0x1e,
+    0x10,
+    0x3d,
+    0xdb,
+    0x68,
+  ]);
 }
 
 /**

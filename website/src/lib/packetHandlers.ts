@@ -1,7 +1,7 @@
 // MOOER DRUMMER X2 - USB HID Packet Handlers
 // Parses incoming packets and updates device state
 
-import { deviceStore, getDeviceState, type SlotInfo, type PatternMetadata } from "../stores/deviceStore";
+import { deviceStore, getDeviceState, type SlotInfo } from "../stores/deviceStore";
 import { getMidiState } from "../stores/midiStore";
 import {
   BAR_LENGTHS,
@@ -86,10 +86,11 @@ function handleDeviceInfo(packet: Uint8Array): void {
   
   // Extract device name (bytes 5-20)
   const nameBytes = packet.slice(5, 21);
-  const name = String.fromCharCode(...nameBytes).split("\0")[0];
+  const name = String.fromCodePoint(...nameBytes).split("\0")[0];
 
   // Extract firmware version (look for "V" pattern)
   let firmware = "Unknown";
+  const versionRegex = /^V\d+\.\d+\.\d+/;
   for (let i = 0; i < packet.length - 7; i++) {
     if (
       packet[i] === 0x56 &&
@@ -97,8 +98,8 @@ function handleDeviceInfo(packet: Uint8Array): void {
     ) {
       // "V1" or "V2"
       const fwBytes = packet.slice(i, i + 8);
-      const extracted = String.fromCharCode(...fwBytes).split("\0")[0];
-      if (extracted.match(/^V\d+\.\d+\.\d+/)) {
+      const extracted = String.fromCodePoint(...fwBytes).split("\0")[0];
+      if (versionRegex.exec(extracted)) {
         firmware = extracted;
         break;
       }
@@ -113,160 +114,112 @@ function handleDeviceInfo(packet: Uint8Array): void {
 const STATE_TEMPO_MODE_STATUS = 0x9a;
 
 /**
- * Parse the 7 slot records from a STATUS packet (bytes 9-63)
- * 
- * NEW DISCOVERY (v1.5): STATUS packets contain ALL 7 slot configs for the current bank!
- * This enables real-time bank display updates without querying.
- * 
- * Slot record format (8 bytes, slot 7 is truncated to 7 bytes):
- * [genre, pattern, ts_num, ts_den, tempo, reserved(0x00), bar_code, reserved(0x00)]
- * 
- * NOTE: This format differs from Type 0x69!
- * - STATUS: [genre, pattern, ts_num, ts_den, tempo, 0, bar_code, 0]
- * - Type 0x69: [0, bar_code, 0, genre, pattern, ts_num, ts_den, tempo]
- * 
- * @returns Array of 7 SlotInfo objects, or null if data is invalid
+ * Handle tempo mode status packet (Mode 0x9A)
+ * Returns true if this was a tempo mode packet (caller should return early)
  */
-function parseCurrentBankSlots(packet: Uint8Array): import("../stores/deviceStore").SlotInfo[] | null {
-  if (packet.length < 64) return null;
-  
-  const slots: import("../stores/deviceStore").SlotInfo[] = [];
-  const offsets = [9, 17, 25, 33, 41, 49, 57];
-  
-  for (let i = 0; i < offsets.length; i++) {
-    const off = offsets[i];
-    // Slot 7 (index 6) only has 7 bytes available (bytes 57-63)
-    const recLen = (i === 6) ? 7 : 8;
-    
-    if (off + recLen > packet.length) break;
-    
-    const genreNum = packet[off];
-    const patternNum = packet[off + 1];
-    const tsNum = packet[off + 2];
-    const tsDen = packet[off + 3];
-    const tempo = packet[off + 4];
-    // Byte 5 is reserved (always 0x00)
-    const barCode = packet[off + 6];
-    // Byte 7 is reserved (always 0x00) - not present for slot 7
-    
-    // Validate: genre 0-10, pattern 0-10, valid tempo range
-    if (genreNum > 10 || patternNum > 10 || tempo < 10 || tempo > 260) {
-      // Invalid data - likely a packet type that doesn't contain slot data
-      return null;
-    }
-    
-    const barLength = BAR_CODE_MAP[barCode] ?? 4;
-    const genreName = GENRES[genreNum] || `Genre ${genreNum}`;
-    const timeSig = `${tsNum}/${tsDen}`;
-    
-    slots.push({
-      genreNum,
-      patternNum,
-      genreName,
-      timeSig,
-      barLength,
-      tempo,
-      isLoaded: true,
-    });
+function handleTempoModeStatus(packet: Uint8Array, stateByte: number): boolean {
+  if (stateByte !== STATE_TEMPO_MODE_STATUS) {
+    return false;
   }
   
-  // Must have all 7 slots for valid data
-  return slots.length === 7 ? slots : null;
+  const state = getDeviceState();
+  const tempoModeValue = packet[5];
+  const newMode = tempoModeValue === 0x01 ? "parts" : "global";
+  
+  // Log the mode
+  const modeLabel = newMode === "global" ? "Global" : "Parts";
+  if (state.tempoMode === newMode) {
+    addOutput(`Tempo Mode: ${modeLabel}`, "INFO");
+  } else {
+    addOutput(`Tempo Mode changed: ${modeLabel}`, "SETTINGS_CHANGE");
+  }
+  
+  // Update store (will trigger subscribers only if value changed)
+  deviceStore.getState().setTempoMode(newMode);
+  
+  // Also directly update the UI element (in case store value didn't change)
+  const tempoModeEl = document.getElementById("tempoModeDisplay");
+  if (tempoModeEl) {
+    const displayText = newMode === "global" ? "Global" : "Parts";
+    tempoModeEl.textContent = displayText;
+    tempoModeEl.className = newMode === "global" 
+      ? "tempo-mode-value mode-global" 
+      : "tempo-mode-value mode-parts";
+  }
+  
+  return true;
 }
 
 /**
- * Handle Type 0x02: Status packet
- * Contains running state, beat position, time signature, bar length
- * Also handles Mode 0x9A for tempo mode status
+ * Handle initial state during device connection
  */
-function handleStatusPacket(packet: Uint8Array): void {
-  if (packet.length < 9) return;
-
+function handleInitialState(stateByte: number): void {
   const state = getDeviceState();
-  const midiState = getMidiState();
-
-  const stateByte = packet[4];
-  const beatPos = packet[5];
-  const timeSigByte = packet[8];
-
-  // Check for tempo mode status packet (Mode 0x9A)
-  // Byte 5 indicates: 0x00 = Global, 0x01 = Parts
-  if (stateByte === STATE_TEMPO_MODE_STATUS) {
-    const tempoModeValue = packet[5];
-    const newMode = tempoModeValue === 0x01 ? "parts" : "global";
-    
-    // Log the mode
-    if (state.tempoMode !== newMode) {
-      addOutput(`Tempo Mode changed: ${newMode === "global" ? "Global" : "Parts"}`, "SETTINGS_CHANGE");
-    } else {
-      addOutput(`Tempo Mode: ${newMode === "global" ? "Global" : "Parts"}`, "INFO");
-    }
-    
-    // Update store (will trigger subscribers only if value changed)
-    deviceStore.getState().setTempoMode(newMode);
-    
-    // Also directly update the UI element (in case store value didn't change)
-    const tempoModeEl = document.getElementById("tempoModeDisplay");
-    if (tempoModeEl) {
-      const displayText = newMode === "global" ? "Global" : "Parts";
-      tempoModeEl.textContent = displayText;
-      tempoModeEl.className = newMode === "global" 
-        ? "tempo-mode-value mode-global" 
-        : "tempo-mode-value mode-parts";
-    }
-    
-    return; // This is a separate packet type, don't continue with state parsing
+  
+  if (state.currentState !== null) {
+    return; // State already set
   }
+  
+  if (stateByte === STATE_STOPPED) {
+    deviceStore.getState().setState("STOPPED");
+    addOutput("Initial state: STOPPED", "STATE_CHANGE");
+  } else if (stateByte === STATE_RUNNING) {
+    deviceStore.getState().setState("RUNNING");
+    addOutput("Initial state: RUNNING", "STATE_CHANGE");
+  }
+}
 
-  // Parse state: 0x92 = STOPPED, 0x95 = RUNNING
-  if (!state.connectionComplete) {
-    // During init: only set state once, don't trigger callbacks
-    if (state.currentState === null) {
-      if (stateByte === STATE_STOPPED) {
-        deviceStore.getState().setState("STOPPED");
-        addOutput("Initial state: STOPPED", "STATE_CHANGE");
-      } else if (stateByte === STATE_RUNNING) {
-        deviceStore.getState().setState("RUNNING");
-        addOutput("Initial state: RUNNING", "STATE_CHANGE");
-      }
-    }
-  } else {
-    // After init complete: handle actual state changes
-    // STOPPED state (0x92) is always trusted
-    if (stateByte === STATE_STOPPED && state.currentState === "RUNNING") {
-      deviceStore.getState().setState("STOPPED");
-      deviceStore.getState().setPlayingBankSlot(null, null);
-      addOutput("State changed: STOPPED", "STATE_CHANGE");
-      onDrummerStateChange("STOPPED");
-    } else if (
-      stateByte === STATE_RUNNING &&
-      state.currentState === "STOPPED"
-    ) {
-      // RUNNING state (0x95) requires beat position verification
-      // When truly playing, beat position advances. Stale packets have beatPos=0
-      const prevBeatPos = state.beatPosition ?? 0;
-      const isReallyPlaying = beatPos > 0 || beatPos > prevBeatPos;
-      
-      if (!isReallyPlaying) {
-        // Stale 0x95 packet with beatPos=0, ignore it
-        return;
-      }
-      
+/**
+ * Handle state changes after connection is complete
+ * Returns true if the packet should be ignored (stale packet)
+ */
+function handleStateChange(stateByte: number, beatPos: number): boolean {
+  const state = getDeviceState();
+  
+  // Handle STOPPED state (0x92) - always trusted
+  if (stateByte === STATE_STOPPED && state.currentState === "RUNNING") {
+    deviceStore.getState().setState("STOPPED");
+    deviceStore.getState().setPlayingBankSlot(null, null);
+    addOutput("State changed: STOPPED", "STATE_CHANGE");
+    onDrummerStateChange("STOPPED");
+    return false;
+  }
+  
+  // Handle RUNNING state (0x95) - requires verification
+  if (stateByte === STATE_RUNNING && state.currentState === "STOPPED") {
+    const prevBeatPos = state.beatPosition ?? 0;
+    const isReallyPlaying = beatPos > 0 || beatPos > prevBeatPos;
+    
+    if (isReallyPlaying) {
       deviceStore.getState().setState("RUNNING");
+      
       // Set the playing slot to the currently selected slot
       if (state.selectedBank !== null && state.selectedSlot !== null) {
         deviceStore.getState().setPlayingBankSlot(state.selectedBank, state.selectedSlot);
       } else if (state.currentBank !== null) {
-        const slot = state.currentSlot !== null ? state.currentSlot : 0;
+        const slot = state.currentSlot ?? 0;
         deviceStore.getState().setPlayingBankSlot(state.currentBank, slot);
       }
+      
       addOutput("State changed: RUNNING", "STATE_CHANGE");
       onDrummerStateChange("RUNNING");
+    } else {
+      // Stale 0x95 packet with beatPos=0, ignore it
+      return true;
     }
   }
+  
+  return false;
+}
 
-  // Update beat position and detect pattern loop for MIDI resync
+/**
+ * Handle beat position update and MIDI resync detection
+ */
+function handleBeatPositionUpdate(beatPos: number): void {
+  const state = getDeviceState();
+  const midiState = getMidiState();
   const prevBeatPos = state.beatPosition;
+  
   deviceStore.getState().setBeatPosition(beatPos);
 
   // Detect pattern loop (beat position wrapped from high to low)
@@ -279,6 +232,44 @@ function handleStatusPacket(packet: Uint8Array): void {
   ) {
     sendMIDISongPosition(0);
   }
+}
+
+// NOTE: parseCurrentBankSlots() was REMOVED - STATUS packet bytes 9-63 are unreliable.
+// The device firmware has buffer management issues causing garbage data (e.g., device name remnants).
+// Use Type 0x69 packet and Mode 0x93/0x94/0x97 confirmation packets instead.
+// See DRUMMER_X2_PROTOCOL.md "STATUS Packet Bank Array" section for details.
+
+/**
+ * Handle Type 0x02: Status packet
+ * Contains running state, beat position, time signature, bar length
+ * Also handles Mode 0x9A for tempo mode status
+ */
+function handleStatusPacket(packet: Uint8Array): void {
+  if (packet.length < 9) return;
+
+  const stateByte = packet[4];
+  const beatPos = packet[5];
+  const timeSigByte = packet[8];
+
+  // Check for tempo mode status packet (Mode 0x9A) - handled by helper
+  if (handleTempoModeStatus(packet, stateByte)) {
+    return;
+  }
+
+  const state = getDeviceState();
+
+  // Parse state: 0x92 = STOPPED, 0x95 = RUNNING
+  if (state.connectionComplete) {
+    // After init complete: handle actual state changes
+    const shouldIgnore = handleStateChange(stateByte, beatPos);
+    if (shouldIgnore) return;
+  } else {
+    // During init: only set state once
+    handleInitialState(stateByte);
+  }
+
+  // Update beat position and detect pattern loop for MIDI resync
+  handleBeatPositionUpdate(beatPos);
 
   // Extract bar length (upper 2 bits of byte 8)
   // Only read bar length if we haven't set it yet
@@ -287,17 +278,187 @@ function handleStatusPacket(packet: Uint8Array): void {
     deviceStore.getState().setBarLength(BAR_LENGTHS[barCode]);
   }
   
-  // Real-time bank slot parsing from STATUS packets - DISABLED
-  // 
-  // This feature was intended to detect external changes (from MOOER Studio app),
-  // but the STATUS packet slot data appears to be incorrect/stale and was
-  // overwriting correct data set by Mode 0x93/0x94/0x97 confirmation packets.
-  //
-  // Slot grid data now comes from:
-  // - Type 0x69 packet (initial full grid load on connect)
-  // - Mode 0x93/0x94/0x97 packets (slot change confirmations)
-  //
-  // TODO: Investigate STATUS packet slot data format if external sync is needed.
+  // NOTE: STATUS packet bytes 9-63 slot parsing is DISABLED due to unreliable firmware data.
+  // Slot grid data comes from Type 0x69 packet and Mode 0x93/0x94/0x97 confirmation packets.
+}
+
+/**
+ * Handle Mode 0x96: BPM change
+ */
+function handleBpmChange(packet: Uint8Array, state: ReturnType<typeof getDeviceState>): void {
+  const bpmLo = packet[5];
+  const bpmHi = packet[6];
+  const bpm = bpmLo + (bpmHi * 256);
+  
+  if (bpm === state.currentBpm) return;
+
+  const oldBpm = state.currentBpm;
+  deviceStore.getState().setBpm(bpm);
+  
+  const delta = oldBpm ? bpm - oldBpm : 0;
+  const sign = delta > 0 ? "+" : "";
+  const deltaStr = oldBpm ? ` (${sign}${delta})` : "";
+  addOutput(`BPM changed: ${bpm}${deltaStr}`, "BPM_CHANGE");
+
+  // Only trigger MIDI sync after connection complete
+  if (state.connectionComplete) {
+    onDrummerBpmChange(bpm);
+  }
+  
+  // Update the current slot's tempo in the grid
+  updateCurrentSlotTempo(state, bpm);
+}
+
+/**
+ * Update current slot's tempo in the grid
+ */
+function updateCurrentSlotTempo(state: ReturnType<typeof getDeviceState>, bpm: number): void {
+  if (state.currentBank === null || state.currentSlot === null) return;
+  
+  const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
+  if (existingSlot) {
+    deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
+      ...existingSlot,
+      tempo: bpm,
+    });
+  }
+}
+
+/**
+ * Handle Mode 0x93: Genre/Pattern change
+ */
+function handleGenrePatternChange(packet: Uint8Array, state: ReturnType<typeof getDeviceState>): void {
+  const genreNum = packet[5];
+  const pattern = packet[6];
+  const genre = GENRES[genreNum] || "Unknown";
+
+  if (genreNum !== state.currentGenreNum || pattern !== state.currentPattern) {
+    const currentTimeSig = state.currentTimeSig ?? "?/?";
+    deviceStore.getState().setGenrePattern(genreNum, genre, pattern, currentTimeSig);
+    addOutput(`Genre/Pattern changed: ${genre} / Pattern ${pattern + 1}`, "SETTINGS_CHANGE");
+  }
+  
+  // Update the slot grid with this slot's genre/pattern info
+  updateCurrentSlotGenrePattern(state, genreNum, pattern, genre);
+}
+
+/**
+ * Update current slot's genre/pattern in the grid
+ */
+function updateCurrentSlotGenrePattern(
+  state: ReturnType<typeof getDeviceState>,
+  genreNum: number,
+  pattern: number,
+  genre: string
+): void {
+  if (state.currentBank === null || state.currentSlot === null) return;
+  
+  const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
+  const timeSig = existingSlot?.timeSig ?? state.currentTimeSig ?? "?/?";
+  
+  const slotInfo: SlotInfo = {
+    genreNum,
+    patternNum: pattern,
+    genreName: genre,
+    timeSig,
+    barLength: existingSlot?.barLength ?? 4,
+    tempo: state.currentBpm ?? existingSlot?.tempo ?? 110,
+    isLoaded: true,
+  };
+  
+  deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, slotInfo);
+}
+
+/**
+ * Handle Mode 0x91: Bank/Slot change
+ */
+function handleBankSlotChange(packet: Uint8Array, state: ReturnType<typeof getDeviceState>): void {
+  const bank = packet[5];
+  const slot = packet[6];
+  
+  const bankChanged = bank !== state.currentBank;
+  const slotChanged = slot !== state.currentSlot;
+  
+  if (!bankChanged && !slotChanged) return;
+  
+  deviceStore.getState().setBankSlot(bank, slot);
+  
+  // Log appropriate message
+  if (bankChanged && slotChanged) {
+    addOutput(`Bank/Slot changed: Bank ${bank + 1}, Slot ${slot + 1}`, "SETTINGS_CHANGE");
+  } else if (bankChanged) {
+    addOutput(`Bank changed: ${bank + 1}`, "SETTINGS_CHANGE");
+  } else {
+    addOutput(`Slot changed: ${slot + 1}`, "SETTINGS_CHANGE");
+  }
+  
+  // If we're playing, update the playing slot
+  if (state.isPlaying) {
+    deviceStore.getState().setPlayingBankSlot(bank, slot);
+  }
+}
+
+/**
+ * Handle Mode 0x94: Time Signature Confirmation
+ */
+function handleTimeSigConfirm(packet: Uint8Array, state: ReturnType<typeof getDeviceState>): void {
+  const tsNum = packet[5];
+  const tsDen = packet[6];
+  const timeSig = `${tsNum}/${tsDen}`;
+  
+  if (timeSig !== state.currentTimeSig) {
+    deviceStore.getState().setTimeSig(timeSig);
+    addOutput(`Time signature confirmed: ${timeSig}`, "SETTINGS_CHANGE");
+  }
+  
+  // Update slot grid with confirmed time signature
+  updateCurrentSlotTimeSig(state, timeSig);
+}
+
+/**
+ * Update current slot's time signature in the grid
+ */
+function updateCurrentSlotTimeSig(state: ReturnType<typeof getDeviceState>, timeSig: string): void {
+  if (state.currentBank === null || state.currentSlot === null) return;
+  
+  const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
+  if (existingSlot) {
+    deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
+      ...existingSlot,
+      timeSig,
+    });
+  }
+}
+
+/**
+ * Handle Mode 0x97: Bar Length Confirmation
+ */
+function handleBarLengthConfirm(packet: Uint8Array, state: ReturnType<typeof getDeviceState>): void {
+  const barCode = packet[5];
+  const barLength = BAR_CODE_MAP[barCode] ?? 4;
+  
+  if (barLength !== state.currentBarLength) {
+    deviceStore.getState().setBarLength(barLength);
+    addOutput(`Bar length confirmed: ${barLength} bars`, "SETTINGS_CHANGE");
+  }
+  
+  // Update slot grid with confirmed bar length
+  updateCurrentSlotBarLength(state, barLength);
+}
+
+/**
+ * Update current slot's bar length in the grid
+ */
+function updateCurrentSlotBarLength(state: ReturnType<typeof getDeviceState>, barLength: number): void {
+  if (state.currentBank === null || state.currentSlot === null) return;
+  
+  const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
+  if (existingSlot) {
+    deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
+      ...existingSlot,
+      barLength,
+    });
+  }
 }
 
 /**
@@ -310,148 +471,22 @@ function handleSettingsPacket(packet: Uint8Array): void {
   const state = getDeviceState();
   const mode = packet[4];
 
-  // Mode 0x96: BPM change
-  // BPM is encoded as 16-bit little-endian: byte5=low, byte6=high
-  if (mode === STATE_BPM_CHANGE) {
-    const bpmLo = packet[5];
-    const bpmHi = packet[6];
-    const bpm = bpmLo + (bpmHi * 256);
-    
-    if (bpm !== state.currentBpm) {
-      const oldBpm = state.currentBpm;
-      deviceStore.getState().setBpm(bpm);
-      
-      const delta = oldBpm ? bpm - oldBpm : 0;
-      const deltaStr = oldBpm ? ` (${delta > 0 ? "+" : ""}${delta})` : "";
-      addOutput(`BPM changed: ${bpm}${deltaStr}`, "BPM_CHANGE");
-
-      // Only trigger MIDI sync after connection complete
-      if (state.connectionComplete) {
-        onDrummerBpmChange(bpm);
-      }
-      
-      // Update the current slot's tempo in the grid
-      if (state.currentBank !== null && state.currentSlot !== null) {
-        const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
-        if (existingSlot) {
-          deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
-            ...existingSlot,
-            tempo: bpm,
-          });
-        }
-      }
-    }
-  }
-  // Mode 0x93: Genre/Pattern change
-  // NOTE: Time signature is NOT set here - wait for Mode 0x94 confirmation packet
-  else if (mode === STATE_GENRE_PATTERN) {
-    const genreNum = packet[5];
-    const pattern = packet[6];
-    const genre = GENRES[genreNum] || "Unknown";
-
-    if (
-      genreNum !== state.currentGenreNum ||
-      pattern !== state.currentPattern
-    ) {
-      // Use current time sig or placeholder - actual value comes from Mode 0x94
-      const currentTimeSig = state.currentTimeSig ?? "?/?";
-      deviceStore.getState().setGenrePattern(genreNum, genre, pattern, currentTimeSig);
-      
-      addOutput(
-        `Genre/Pattern changed: ${genre} / Pattern ${pattern + 1}`,
-        "SETTINGS_CHANGE"
-      );
-    }
-    
-    // Update the slot grid with this slot's genre/pattern info
-    if (state.currentBank !== null && state.currentSlot !== null) {
-      // Get existing slot data from grid (already loaded from Type 0x69)
-      const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
-      // Preserve existing time sig - actual value comes from Mode 0x94 packet
-      const timeSig = existingSlot?.timeSig ?? state.currentTimeSig ?? "?/?";
-      
-      const slotInfo: SlotInfo = {
-        genreNum,
-        patternNum: pattern,
-        genreName: genre,
-        timeSig,
-        barLength: existingSlot?.barLength ?? 4,
-        tempo: state.currentBpm ?? existingSlot?.tempo ?? 110,
-        isLoaded: true,
-      };
-      
-      deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, slotInfo);
-    }
-  }
-  // Mode 0x91: Bank/Slot change
-  else if (mode === STATE_BANK_CHANGE) {
-    const bank = packet[5];
-    const slot = packet[6];
-    
-    const bankChanged = bank !== state.currentBank;
-    const slotChanged = slot !== state.currentSlot;
-    
-    if (bankChanged || slotChanged) {
-      deviceStore.getState().setBankSlot(bank, slot);
-      
-      if (bankChanged && slotChanged) {
-        addOutput(`Bank/Slot changed: Bank ${bank + 1}, Slot ${slot + 1}`, "SETTINGS_CHANGE");
-      } else if (bankChanged) {
-        addOutput(`Bank changed: ${bank + 1}`, "SETTINGS_CHANGE");
-      } else {
-        addOutput(`Slot changed: ${slot + 1}`, "SETTINGS_CHANGE");
-      }
-      
-      // If we're playing, update the playing slot
-      if (state.isPlaying) {
-        deviceStore.getState().setPlayingBankSlot(bank, slot);
-      }
-    }
-  }
-  // Mode 0x94: Time Signature Confirmation
-  // Packet format: AA 55 03 00 94 <numerator> <denominator> <crc_hi> <crc_lo>
-  else if (mode === STATE_TIME_SIG_CONFIRM) {
-    const tsNum = packet[5];
-    const tsDen = packet[6];
-    const timeSig = `${tsNum}/${tsDen}`;
-    
-    if (timeSig !== state.currentTimeSig) {
-      deviceStore.getState().setTimeSig(timeSig);
-      addOutput(`Time signature confirmed: ${timeSig}`, "SETTINGS_CHANGE");
-    }
-    
-    // Update slot grid with confirmed time signature
-    if (state.currentBank !== null && state.currentSlot !== null) {
-      const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
-      if (existingSlot) {
-        deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
-          ...existingSlot,
-          timeSig,
-        });
-      }
-    }
-  }
-  // Mode 0x97: Bar Length Confirmation
-  // Packet format: AA 55 03 00 97 <bar_code> 00 <crc_hi> <crc_lo>
-  else if (mode === STATE_BAR_LENGTH_CONFIRM) {
-    const barCode = packet[5];
-    const barLength = BAR_CODE_MAP[barCode] ?? 4;
-    
-    if (barLength !== state.currentBarLength) {
-      deviceStore.getState().setBarLength(barLength);
-      addOutput(`Bar length confirmed: ${barLength} bars`, "SETTINGS_CHANGE");
-    }
-    
-    // Update slot grid with confirmed bar length
-    if (state.currentBank !== null && state.currentSlot !== null) {
-      const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
-      if (existingSlot) {
-        deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
-          ...existingSlot,
-          barLength,
-        });
-      }
-    }
+  switch (mode) {
+    case STATE_BPM_CHANGE:
+      handleBpmChange(packet, state);
+      break;
+    case STATE_GENRE_PATTERN:
+      handleGenrePatternChange(packet, state);
+      break;
+    case STATE_BANK_CHANGE:
+      handleBankSlotChange(packet, state);
+      break;
+    case STATE_TIME_SIG_CONFIRM:
+      handleTimeSigConfirm(packet, state);
+      break;
+    case STATE_BAR_LENGTH_CONFIRM:
+      handleBarLengthConfirm(packet, state);
+      break;
   }
 }
 

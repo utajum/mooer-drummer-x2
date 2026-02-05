@@ -199,7 +199,8 @@ function updateKnobVisual(bpm: number | null): void {
 
   // Add pulse animation on change
   displayElement.classList.remove("pulse");
-  void displayElement.offsetWidth; // Trigger reflow
+  // Trigger reflow to restart animation
+  displayElement.getBoundingClientRect();
   displayElement.classList.add("pulse");
 
   // Update knob rotation
@@ -310,8 +311,8 @@ function handleTapTempo(): void {
 
   // Reset if too long since last tap
   if (tapTimestamps.length > 0) {
-    const lastTap = tapTimestamps[tapTimestamps.length - 1];
-    if (now - lastTap > TAP_TIMEOUT_MS) {
+    const lastTap = tapTimestamps.at(-1);
+    if (lastTap !== undefined && now - lastTap > TAP_TIMEOUT_MS) {
       tapTimestamps = [];
     }
   }

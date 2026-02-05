@@ -8,7 +8,7 @@ const OFFLINE_URL = "/";
 const STATIC_ASSETS = ["/", "/favicon.svg", "/manifest.webmanifest"];
 
 // Install event - cache static assets
-self.addEventListener("install", (event) => {
+globalThis.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
@@ -18,13 +18,13 @@ self.addEventListener("install", (event) => {
       })
       .then(() => {
         // Force the waiting service worker to become active
-        return self.skipWaiting();
+        return globalThis.skipWaiting();
       })
   );
 });
 
 // Activate event - clean up old caches
-self.addEventListener("activate", (event) => {
+globalThis.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
@@ -40,20 +40,20 @@ self.addEventListener("activate", (event) => {
       })
       .then(() => {
         // Take control of all pages immediately
-        return self.clients.claim();
+        return globalThis.clients.claim();
       })
   );
 });
 
 // Fetch event - serve from cache, fallback to network
-self.addEventListener("fetch", (event) => {
+globalThis.addEventListener("fetch", (event) => {
   // Skip non-GET requests
   if (event.request.method !== "GET") {
     return;
   }
 
   // Skip cross-origin requests
-  if (!event.request.url.startsWith(self.location.origin)) {
+  if (!event.request.url.startsWith(globalThis.location.origin)) {
     return;
   }
 
@@ -69,12 +69,8 @@ self.addEventListener("fetch", (event) => {
       return fetch(event.request)
         .then((response) => {
           // Don't cache non-successful responses
-          if (
-            !response ||
-            response.status !== 200 ||
-            response.type !== "basic"
-          ) {
-            return response;
+          if (response?.status !== 200 || response?.type !== "basic") {
+            return response ?? new Response("No response", { status: 502 });
           }
 
           // Clone the response - one for cache, one for browser
@@ -104,18 +100,24 @@ self.addEventListener("fetch", (event) => {
 async function updateCache(request) {
   try {
     const response = await fetch(request);
-    if (response && response.status === 200 && response.type === "basic") {
+    if (response?.status === 200 && response?.type === "basic") {
       const cache = await caches.open(CACHE_NAME);
       await cache.put(request, response);
     }
-  } catch (error) {
-    // Network error - ignore, we already served from cache
+  } catch {
+    // Network error - intentionally ignored, we already served from cache
   }
 }
 
 // Handle messages from the main thread
-self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "SKIP_WAITING") {
-    self.skipWaiting();
+globalThis.addEventListener("message", (event) => {
+  // Verify message origin for security - only accept messages from same origin
+  if (event.origin && event.origin !== globalThis.location.origin) {
+    console.warn("[SW] Rejected message from untrusted origin:", event.origin);
+    return;
+  }
+  
+  if (event.data?.type === "SKIP_WAITING") {
+    globalThis.skipWaiting();
   }
 });

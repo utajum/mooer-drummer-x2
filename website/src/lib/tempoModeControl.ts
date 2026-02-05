@@ -31,7 +31,7 @@ const SAVE_PACKET_HEADER = new Uint8Array([0xAA, 0x55, 0x01, 0x00, 0x9C, 0x8A, 0
  */
 export async function sendTempoModeCommand(mode: TempoMode): Promise<void> {
   const state = getDeviceState();
-  if (!state.device || !state.device.opened) {
+  if (!state.device?.opened) {
     addOutput("Device not connected", "ERROR");
     return;
   }
@@ -76,7 +76,7 @@ export async function sendTempoModeCommand(mode: TempoMode): Promise<void> {
  */
 export async function sendSaveCommand(): Promise<void> {
   const state = getDeviceState();
-  if (!state.device || !state.device.opened) {
+  if (!state.device?.opened) {
     addOutput("Device not connected", "ERROR");
     return;
   }
@@ -129,7 +129,7 @@ export function initTempoModeControl(): void {
 
   // Set initial button state based on current device connection
   const state = getDeviceState();
-  const isConnected = state.device && state.device.opened;
+  const isConnected = state.device?.opened;
   if (toggleBtn) toggleBtn.disabled = !isConnected;
 }
 
@@ -155,7 +155,7 @@ export function subscribeTempoModeControl(): void {
     if (state.device !== prevState.device || state.connectionComplete !== prevState.connectionComplete) {
       const toggleBtn = document.getElementById("tempoModeToggleBtn") as HTMLButtonElement;
       
-      const isConnected = state.device && state.device.opened;
+      const isConnected = state.device?.opened;
       if (toggleBtn) toggleBtn.disabled = !isConnected;
     }
   });

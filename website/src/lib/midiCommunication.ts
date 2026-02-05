@@ -7,7 +7,6 @@ import {
   MIDI_CLOCK,
   MIDI_START,
   MIDI_STOP,
-  MIDI_SONG_POSITION,
 } from "./config";
 import { stopMIDIClock } from "./midiSync";
 

@@ -6,7 +6,7 @@ import {
   subscribeDevice,
   getDeviceState,
 } from "../stores/deviceStore";
-import { midiStore, subscribeMidi, getMidiState } from "../stores/midiStore";
+import { subscribeMidi, getMidiState } from "../stores/midiStore";
 
 // Output log types for color coding
 type OutputType =
@@ -55,7 +55,7 @@ export function addOutput(
 
   // Limit log size
   while (log.children.length > 500) {
-    log.removeChild(log.firstChild!);
+    log.firstChild?.remove();
   }
 }
 
@@ -163,144 +163,180 @@ export function updateMIDIBpmDisplay(): void {
   }
 }
 
+// Type alias for device state
+type DeviceStateType = ReturnType<typeof getDeviceState>;
+
+/**
+ * Update device info display (name, firmware version)
+ */
+function updateDeviceInfoDisplay(state: DeviceStateType): void {
+  const deviceNameEl = document.getElementById("deviceName");
+  const firmwareEl = document.getElementById("firmwareVersion");
+  const deviceInfoEl = document.getElementById("deviceInfo");
+  const firmwareInfoEl = document.getElementById("firmwareInfo");
+
+  if (deviceNameEl) deviceNameEl.textContent = state.deviceName || "-";
+  if (firmwareEl) firmwareEl.textContent = state.firmwareVersion || "-";
+  if (deviceInfoEl) deviceInfoEl.style.display = state.deviceName ? "grid" : "none";
+  if (firmwareInfoEl) firmwareInfoEl.style.display = state.firmwareVersion ? "grid" : "none";
+}
+
+/**
+ * Update playback state display (state text, running indicator)
+ */
+function updatePlaybackStateDisplay(state: DeviceStateType): void {
+  const stateEl = document.getElementById("state");
+  const runningEl = document.getElementById("running");
+  
+  if (stateEl) stateEl.textContent = state.currentState || "-";
+  if (runningEl) runningEl.textContent = state.currentState === "RUNNING" ? "Yes" : "No";
+}
+
+/**
+ * Update BPM display
+ */
+function updateBpmDisplay(state: DeviceStateType): void {
+  const bpmEl = document.getElementById("bpm");
+  if (bpmEl) bpmEl.textContent = state.currentBpm?.toString() ?? "-";
+}
+
+/**
+ * Update pattern info display (genre, pattern, time sig, bar length)
+ */
+function updatePatternInfoDisplay(state: DeviceStateType): void {
+  const genreEl = document.getElementById("genre");
+  const patternEl = document.getElementById("pattern");
+  const timeSigEl = document.getElementById("timeSig");
+  const barLengthEl = document.getElementById("barLength");
+
+  if (genreEl) genreEl.textContent = state.currentGenre || "-";
+  if (patternEl) {
+    patternEl.textContent = state.currentPattern === null 
+      ? "-" 
+      : (state.currentPattern + 1).toString();
+  }
+  if (timeSigEl) timeSigEl.textContent = state.currentTimeSig || "-";
+  if (barLengthEl) barLengthEl.textContent = state.currentBarLength?.toString() ?? "-";
+}
+
+/**
+ * Update bank/slot display
+ */
+function updateBankSlotDisplay(state: DeviceStateType): void {
+  const bankEl = document.getElementById("bank");
+  const slotEl = document.getElementById("slot");
+
+  if (bankEl) {
+    bankEl.textContent = state.currentBank === null 
+      ? "-" 
+      : (state.currentBank + 1).toString();
+  }
+  if (slotEl) {
+    slotEl.textContent = state.currentSlot === null 
+      ? "-" 
+      : (state.currentSlot + 1).toString();
+  }
+}
+
+/**
+ * Update tempo mode display element
+ */
+function updateTempoModeElement(state: DeviceStateType): void {
+  const tempoModeEl = document.getElementById("tempoModeDisplay");
+  if (!tempoModeEl) return;
+
+  const displayText = state.tempoMode === "global" ? "Global" : "Parts";
+  tempoModeEl.textContent = displayText;
+  tempoModeEl.className = state.tempoMode === "global" 
+    ? "data-value mode-global" 
+    : "data-value mode-parts";
+}
+
+/**
+ * Handle device connection change (play button state, tempo mode reset)
+ */
+function handleDeviceConnectionChange(state: DeviceStateType): void {
+  const playBtn = document.getElementById("playPauseBtn") as HTMLButtonElement;
+  if (playBtn) {
+    playBtn.disabled = !state.device?.opened;
+  }
+  
+  // When device disconnects, reset tempo mode to "-"
+  if (!state.device?.opened) {
+    const tempoModeEl = document.getElementById("tempoModeDisplay");
+    if (tempoModeEl) {
+      tempoModeEl.textContent = "-";
+      tempoModeEl.className = "data-value";
+    }
+  }
+}
+
 /**
  * Initialize UI subscriptions to update DOM when state changes
  */
 export function initUISubscriptions(): void {
   // Subscribe to device store changes
   subscribeDevice((state, prevState) => {
-    // Update device info
-    if (
-      state.deviceName !== prevState.deviceName ||
-      state.firmwareVersion !== prevState.firmwareVersion
-    ) {
-      const deviceNameEl = document.getElementById("deviceName");
-      const firmwareEl = document.getElementById("firmwareVersion");
-      const deviceInfoEl = document.getElementById("deviceInfo");
-      const firmwareInfoEl = document.getElementById("firmwareInfo");
-
-      if (deviceNameEl) deviceNameEl.textContent = state.deviceName || "-";
-      if (firmwareEl) firmwareEl.textContent = state.firmwareVersion || "-";
-      if (deviceInfoEl)
-        deviceInfoEl.style.display = state.deviceName ? "grid" : "none";
-      if (firmwareInfoEl)
-        firmwareInfoEl.style.display = state.firmwareVersion ? "grid" : "none";
+    // Device info changed
+    if (state.deviceName !== prevState.deviceName || 
+        state.firmwareVersion !== prevState.firmwareVersion) {
+      updateDeviceInfoDisplay(state);
     }
 
-    // Update playback state
+    // Playback state changed
     if (state.currentState !== prevState.currentState) {
-      const stateEl = document.getElementById("state");
-      const runningEl = document.getElementById("running");
-      if (stateEl) stateEl.textContent = state.currentState || "-";
-      if (runningEl)
-        runningEl.textContent = state.currentState === "RUNNING" ? "Yes" : "No";
+      updatePlaybackStateDisplay(state);
     }
 
-    // Update BPM
+    // BPM changed
     if (state.currentBpm !== prevState.currentBpm) {
-      const bpmEl = document.getElementById("bpm");
-      if (bpmEl) bpmEl.textContent = state.currentBpm?.toString() || "-";
+      updateBpmDisplay(state);
     }
 
-    // Update beat position
+    // Beat position changed
     if (state.beatPosition !== prevState.beatPosition) {
       updateProgressBar();
     }
 
-    // Update pattern info
-    if (state.currentGenre !== prevState.currentGenre) {
-      const genreEl = document.getElementById("genre");
-      if (genreEl) genreEl.textContent = state.currentGenre || "-";
+    // Pattern info changed (any of 4 properties)
+    if (state.currentGenre !== prevState.currentGenre ||
+        state.currentPattern !== prevState.currentPattern ||
+        state.currentTimeSig !== prevState.currentTimeSig ||
+        state.currentBarLength !== prevState.currentBarLength) {
+      updatePatternInfoDisplay(state);
     }
 
-    if (state.currentPattern !== prevState.currentPattern) {
-      const patternEl = document.getElementById("pattern");
-      if (patternEl)
-        patternEl.textContent =
-          state.currentPattern !== null
-            ? (state.currentPattern + 1).toString()
-            : "-";
+    // Bank/slot changed
+    if (state.currentBank !== prevState.currentBank ||
+        state.currentSlot !== prevState.currentSlot) {
+      updateBankSlotDisplay(state);
     }
 
-    if (state.currentTimeSig !== prevState.currentTimeSig) {
-      const timeSigEl = document.getElementById("timeSig");
-      if (timeSigEl) timeSigEl.textContent = state.currentTimeSig || "-";
-    }
-
-    if (state.currentBarLength !== prevState.currentBarLength) {
-      const barLengthEl = document.getElementById("barLength");
-      if (barLengthEl)
-        barLengthEl.textContent = state.currentBarLength?.toString() || "-";
-    }
-
-    if (state.currentBank !== prevState.currentBank) {
-      const bankEl = document.getElementById("bank");
-      if (bankEl)
-        bankEl.textContent =
-          state.currentBank !== null ? (state.currentBank + 1).toString() : "-";
-    }
-
-    if (state.currentSlot !== prevState.currentSlot) {
-      const slotEl = document.getElementById("slot");
-      if (slotEl)
-        slotEl.textContent =
-          state.currentSlot !== null ? (state.currentSlot + 1).toString() : "-";
-    }
-
-    // Update tempo mode display
+    // Tempo mode changed
     if (state.tempoMode !== prevState.tempoMode) {
-      const tempoModeEl = document.getElementById("tempoModeDisplay");
-      if (tempoModeEl) {
-        const displayText = state.tempoMode === "global" ? "Global" : "Parts";
-        tempoModeEl.textContent = displayText;
-        tempoModeEl.className = state.tempoMode === "global" 
-          ? "data-value mode-global" 
-          : "data-value mode-parts";
-      }
+      updateTempoModeElement(state);
     }
 
-    // Update play button enabled state based on connection
+    // Device connection changed
     if (state.device !== prevState.device) {
-      const playBtn = document.getElementById(
-        "playPauseBtn"
-      ) as HTMLButtonElement;
-      if (playBtn) {
-        playBtn.disabled = !state.device || !state.device.opened;
-      }
-      
-      // When device disconnects, reset tempo mode to "-"
-      if (!state.device || !state.device.opened) {
-        const tempoModeEl = document.getElementById("tempoModeDisplay");
-        if (tempoModeEl) {
-          tempoModeEl.textContent = "-";
-          tempoModeEl.className = "data-value";
-        }
-      }
+      handleDeviceConnectionChange(state);
     }
-    
-    // When connection initialization completes, update tempo mode display
-    // This ensures the UI shows the correct mode even if no change event fired
+
+    // Connection initialization completed - update tempo mode display
     if (state.connectionComplete && !prevState.connectionComplete) {
-      const tempoModeEl = document.getElementById("tempoModeDisplay");
-      if (tempoModeEl) {
-        const displayText = state.tempoMode === "global" ? "Global" : "Parts";
-        tempoModeEl.textContent = displayText;
-        tempoModeEl.className = state.tempoMode === "global" 
-          ? "data-value mode-global" 
-          : "data-value mode-parts";
-      }
+      updateTempoModeElement(state);
     }
   });
 
   // Subscribe to MIDI store changes
   subscribeMidi((state, prevState) => {
-    if (
-      state.isConnected !== prevState.isConnected ||
-      state.isSyncing !== prevState.isSyncing
-    ) {
+    // MIDI connection or sync state changed
+    if (state.isConnected !== prevState.isConnected ||
+        state.isSyncing !== prevState.isSyncing) {
       updateMIDIStatusUI();
     }
 
+    // MIDI BPM changed
     if (state.currentMidiBpm !== prevState.currentMidiBpm) {
       updateMIDIBpmDisplay();
     }

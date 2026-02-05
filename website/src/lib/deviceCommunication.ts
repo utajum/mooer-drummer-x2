@@ -7,7 +7,8 @@ import {
   createConnectPacket,
   createStateRequestPacket,
   createSettingsPacket,
-  createPlayStopPacket,
+  createPlayPacket,
+  createStopPacket,
   createBankSlotPacket,
   CMD_MODE_PATTERN,
 } from "./config";
@@ -167,7 +168,7 @@ export async function disconnectDevice(): Promise<void> {
     deviceStore.getState().setEnumerationState("idle");
     resetSlotGridBuffer();
 
-    if (device && device.opened) {
+    if (device?.opened) {
       device.removeEventListener("inputreport", handleInputReport);
       await device.close();
       addOutput("Device disconnected", "INFO");
@@ -236,13 +237,10 @@ export async function sendBankSlotChange(
   slot: number
 ): Promise<void> {
   const state = getDeviceState();
-  if (!state.device || !state.device.opened) {
+  if (!state.device?.opened) {
     addOutput("Device not connected", "ERROR");
     return;
   }
-
-  // Mark user action for debouncing STATUS packet updates
-  deviceStore.getState().markUserAction();
 
   const packet = createBankSlotPacket(bank, slot);
   try {
@@ -271,13 +269,10 @@ export async function sendPatternChange(
   pattern: number
 ): Promise<void> {
   const state = getDeviceState();
-  if (!state.device || !state.device.opened) {
+  if (!state.device?.opened) {
     addOutput("Device not connected", "ERROR");
     return;
   }
-
-  // Mark user action for debouncing STATUS packet updates
-  deviceStore.getState().markUserAction();
 
   const packet = createSettingsPacket(CMD_MODE_PATTERN, [genre, pattern]);
   try {
@@ -306,12 +301,12 @@ export function sendBpmChange(bpm: number): void {
  */
 export async function sendPlayCommand(): Promise<void> {
   const state = getDeviceState();
-  if (!state.device || !state.device.opened) {
+  if (!state.device?.opened) {
     addOutput("Device not connected", "ERROR");
     return;
   }
 
-  const packet = createPlayStopPacket(true);
+  const packet = createPlayPacket();
   try {
     await state.device.sendReport(0, packet as BufferSource);
     addOutput("Sent PLAY command", "SENT");
@@ -329,12 +324,12 @@ export async function sendPlayCommand(): Promise<void> {
  */
 export async function sendStopCommand(): Promise<void> {
   const state = getDeviceState();
-  if (!state.device || !state.device.opened) {
+  if (!state.device?.opened) {
     addOutput("Device not connected", "ERROR");
     return;
   }
 
-  const packet = createPlayStopPacket(false);
+  const packet = createStopPacket();
   try {
     await state.device.sendReport(0, packet as BufferSource);
     addOutput("Sent STOP command", "SENT");

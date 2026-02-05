@@ -974,11 +974,40 @@ This data provides a quick view of the current slot settings without needing to 
 
 ## STATUS Packet Bank Array (NEW in v1.5)
 
-### MAJOR DISCOVERY: Bytes 9-63 Contain Full Bank Slot Array!
+> ⚠️ **WARNING: UNRELIABLE DATA - DO NOT USE FOR PRODUCTION**
+>
+> Investigation revealed this data is inconsistently populated by the device firmware.
+> Use Type 0x69 packets and Mode 0x93/0x94/0x97 confirmation packets instead.
 
-**Status**: ✅ **CONFIRMED** (February 5, 2026) - Verified across 639 STATUS packets
+### Discovery: Bytes 9-63 May Contain Bank Slot Array
 
-The STATUS packet (Type 0x02) contains **ALL 7 slot configurations for the current bank**, not just the current slot!
+**Status**: ⚠️ **UNRELIABLE** (February 5, 2026) - Data validation required; may contain garbage
+
+The STATUS packet (Type 0x02) **sometimes** contains slot configurations at bytes 9-63, but this data is **NOT reliably populated** by the device firmware.
+
+#### Firmware Buffer Issue
+
+Investigation found that bytes 9-63 can contain:
+- **Valid slot data** (~98% of packets in Windows captures)
+- **All zeros** (during initialization, state 0x90)
+- **Device name remnants** (e.g., "mer x2" from "drummer x2" at bytes 9-14)
+- **Random garbage** (during state transitions)
+
+The "mer x2" pattern indicates the firmware shares a transmit buffer between packet types and doesn't always clear/overwrite bytes 9-63 when constructing STATUS packets.
+
+#### Recommended Approach
+
+**DO NOT rely on STATUS packet bytes 9-63.** Instead use:
+1. **Type 0x69 packet** - Full 77-slot grid on initial connection (authoritative)
+2. **Mode 0x93 packet** - Genre/pattern confirmation (real-time)
+3. **Mode 0x94 packet** - Time signature confirmation (real-time)
+4. **Mode 0x97 packet** - Bar length confirmation (real-time)
+
+---
+
+### Reference: Slot Data Format (When Valid)
+
+The following documents the format when the data IS valid. **Heavy validation required.**
 
 **Packet Structure** (64 bytes):
 ```
@@ -1022,14 +1051,19 @@ AA 55 02 00 95 08 74 81 2D  <- Header (RUNNING, beat=8, CRC, time/bar)
 00 01 04 04 6E 00 04        <- Slot 7: Pop, Pat 2, 4/4, 110 BPM, 4 bars (7 bytes)
 ```
 
-**Benefits**:
-1. **Real-time bank display**: Update all 7 slot displays every packet (~10-20 Hz)
-2. **Instant bank switching**: New bank data available immediately after switch
-3. **No enumeration needed**: Current bank's data always available in STATUS packets
-4. **Live change detection**: See MOOER Studio app changes in real-time
+**Theoretical Benefits** (when data is valid):
+1. Real-time bank display: Update all 7 slot displays every packet (~10-20 Hz)
+2. Instant bank switching: New bank data available immediately after switch
+3. No enumeration needed: Current bank's data always available in STATUS packets
+4. Live change detection: See MOOER Studio app changes in real-time
 
-**Implementation (TypeScript)**:
+**⚠️ DISABLED IN IMPLEMENTATION** - The parsing code was removed due to unreliable data.
+
+**Reference Implementation** (for documentation only - NOT used in production):
 ```typescript
+// WARNING: This function was REMOVED because STATUS packet slot data is unreliable.
+// The device firmware has buffer management issues that cause garbage data.
+// Use Type 0x69 and Mode 0x93/0x94/0x97 packets instead.
 function parseCurrentBankSlots(packet: Uint8Array): SlotInfo[] | null {
   const slots: SlotInfo[] = [];
   const offsets = [9, 17, 25, 33, 41, 49, 57];
@@ -1038,10 +1072,13 @@ function parseCurrentBankSlots(packet: Uint8Array): SlotInfo[] | null {
     if (off + 7 > packet.length) break;
     const rec = packet.slice(off, Math.min(off + 8, packet.length));
     
-    // Validate: genre 0-10, pattern 0-10
-    if (rec[0] > 10 || rec[1] > 10) return null;
+    // CRITICAL: Must validate ALL fields - data is often garbage!
+    if (rec[0] > 10 || rec[1] > 10) return null;  // genre, pattern
+    if (rec[4] < 40 || rec[4] > 280) return null; // tempo
     
     const barCodeMap: Record<number, number> = {0x01: 2, 0x02: 1, 0x04: 4, 0x08: 8};
+    if (!(rec[6] in barCodeMap)) return null;     // bar code
+    
     slots.push({
       genreNum: rec[0],
       patternNum: rec[1],

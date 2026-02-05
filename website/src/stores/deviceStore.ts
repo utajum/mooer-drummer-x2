@@ -96,9 +96,6 @@ export interface DeviceStoreState {
   playingSlot: number | null;
   playingProgress: number; // 0-100 percentage
 
-  // Timestamp of last user-initiated action (for debouncing STATUS packet updates)
-  // Used to prevent stale STATUS packets from overwriting user changes
-  lastUserActionTime: number;
 }
 
 export interface DeviceStoreActions {
@@ -134,9 +131,6 @@ export interface DeviceStoreActions {
   populateSlotGrid: (grid: SlotInfo[][]) => void;
   markSlotLoaded: (bank: number, slot: number) => void;
   
-  // Real-time bank slot updates (from STATUS packets)
-  updateCurrentBankSlots: (bankIdx: number, slots: SlotInfo[]) => void;
-
   // Pattern metadata updates (from Type 0x69)
   setPatternMetadata: (genreNum: number, patternNum: number, meta: Omit<PatternMetadata, 'genreNum' | 'patternNum'>) => void;
   getPatternMetadata: (genreNum: number, patternNum: number) => PatternMetadata | undefined;
@@ -156,10 +150,6 @@ export interface DeviceStoreActions {
   // Playing state
   setPlayingBankSlot: (bank: number | null, slot: number | null) => void;
   setPlayingProgress: (progress: number) => void;
-
-  // User action tracking (for debouncing)
-  markUserAction: () => void;
-  getTimeSinceUserAction: () => number;
 
   // Reset
   reset: () => void;
@@ -218,7 +208,6 @@ const initialState: DeviceStoreState = {
   playingBank: null,
   playingSlot: null,
   playingProgress: 0,
-  lastUserActionTime: 0,  // Timestamp of last user-initiated action
 };
 
 export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
@@ -241,28 +230,29 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     setBpm: (currentBpm) => set({ currentBpm, targetBpm: null }), // Clear targetBpm when device reports actual BPM
 
-    setTargetBpm: async (bpm) => {
-      const state = get();
-      if (!state.device || !state.device.opened) return;
+    setTargetBpm: (bpm) => {
+      void (async () => {
+        const state = get();
+        if (!state.device?.opened) return;
 
-      // Clamp BPM to valid range (40-260)
-      const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpm)));
+        // Clamp BPM to valid range (40-260)
+        const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpm)));
 
-      // Mark user action for debouncing STATUS packet updates
-      set({ targetBpm: clampedBpm, lastUserActionTime: Date.now() });
+        set({ targetBpm: clampedBpm });
 
-      try {
-        // Send BPM change to device using 16-bit little-endian encoding
-        const packet = createBpmPacket(clampedBpm);
-        await state.device.sendReport(0, packet as BufferSource);
+        try {
+          // Send BPM change to device using 16-bit little-endian encoding
+          const packet = createBpmPacket(clampedBpm);
+          await state.device.sendReport(0, packet as BufferSource);
 
-        // Wait for device to process, then request state update so UI reflects actual device state
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        const statePacket = createStateRequestPacket();
-        await state.device.sendReport(0, statePacket as BufferSource);
-      } catch (err) {
-        console.error("BPM send error:", err);
-      }
+          // Wait for device to process, then request state update so UI reflects actual device state
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          const statePacket = createStateRequestPacket();
+          await state.device.sendReport(0, statePacket as BufferSource);
+        } catch (err) {
+          console.error("BPM send error:", err);
+        }
+      })();
     },
 
     setBeatPosition: (beatPosition) =>
@@ -272,10 +262,7 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
         const progress = Math.round((beatPosition / maxBeat) * 100);
         return {
           beatPosition,
-          maxBeatPosition:
-            beatPosition > state.maxBeatPosition
-              ? beatPosition
-              : state.maxBeatPosition,
+          maxBeatPosition: Math.max(beatPosition, state.maxBeatPosition),
           playingProgress: progress,
         };
       }),
@@ -370,37 +357,6 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
         set({ slotGrid: newGrid });
       }
     },
-    
-    // Real-time update of current bank's 7 slots from STATUS packet
-    // Called every STATUS packet (~10-20 Hz) when connection is complete
-    updateCurrentBankSlots: (bankIdx, slots) => {
-      const state = get();
-      if (bankIdx < 0 || bankIdx >= NUM_BANKS || slots.length !== NUM_SLOTS) {
-        return;
-      }
-      
-      // Only update if data actually changed (avoid unnecessary re-renders)
-      const currentBank = state.slotGrid[bankIdx];
-      let hasChanges = false;
-      
-      for (let i = 0; i < NUM_SLOTS; i++) {
-        const curr = currentBank[i];
-        const next = slots[i];
-        if (curr.genreNum !== next.genreNum ||
-            curr.patternNum !== next.patternNum ||
-            curr.tempo !== next.tempo ||
-            curr.barLength !== next.barLength) {
-          hasChanges = true;
-          break;
-        }
-      }
-      
-      if (hasChanges) {
-        const newGrid = [...state.slotGrid];
-        newGrid[bankIdx] = slots;
-        set({ slotGrid: newGrid });
-      }
-    },
 
     // Pattern metadata (from Type 0x69)
     setPatternMetadata: (genreNum, patternNum, meta) => {
@@ -449,20 +405,10 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     setPlayingProgress: (playingProgress) => set({ playingProgress }),
 
-    // Mark that a user action just occurred (for debouncing STATUS packet updates)
-    markUserAction: () => set({ lastUserActionTime: Date.now() }),
-
-    // Get milliseconds since last user action
-    getTimeSinceUserAction: () => {
-      const state = get();
-      return Date.now() - state.lastUserActionTime;
-    },
-
     reset: () => set({ 
       ...initialState, 
       slotGrid: createDefaultSlotGrid(),
       patternMetadata: new Map(),
-      lastUserActionTime: 0,
     }),
   })
 );
