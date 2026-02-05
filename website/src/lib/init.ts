@@ -21,6 +21,7 @@ import {
   subscribeTempoModeControl,
 } from "./ui/tempoModeControl";
 import { initSlotControl, subscribeSlotControl } from "./ui/slotControl";
+import { initProtocolLogger } from "./protocol/packetLogger";
 
 // PWA Install handling
 interface BeforeInstallPromptEvent extends Event {
@@ -106,6 +107,9 @@ async function initBrowserApis(): Promise<void> {
 export async function initApp(): Promise<void> {
   // Initialize UI subscriptions first
   initUISubscriptions();
+
+  // Initialize protocol event logging (restores diagnostic visibility)
+  initProtocolLogger();
 
   // Initialize UI modules
   initTransportPanel();
