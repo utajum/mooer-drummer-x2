@@ -5,13 +5,15 @@ import { deviceStore, getDeviceState, type SlotInfo, type PatternMetadata } from
 import { getMidiState } from "../stores/midiStore";
 import {
   BAR_LENGTHS,
+  BAR_CODE_MAP,
   GENRES,
-  getTimeSignature,
   STATE_STOPPED,
   STATE_RUNNING,
   STATE_BPM_CHANGE,
   STATE_GENRE_PATTERN,
   STATE_BANK_CHANGE,
+  STATE_TIME_SIG_CONFIRM,
+  STATE_BAR_LENGTH_CONFIRM,
   NUM_BANKS,
   NUM_SLOTS,
 } from "./config";
@@ -29,13 +31,7 @@ let slotGridDataBuffer: number[] = [];
 // Flag to track if we've parsed the slot grid from Type 0x69
 let slotGridParsed = false;
 
-// Bar code to bar length mapping (used by multiple parsers)
-const BAR_CODE_MAP: Record<number, number> = {
-  0x01: 2,
-  0x02: 1,
-  0x04: 4,
-  0x08: 8,
-};
+// BAR_CODE_MAP is now imported from config.ts
 
 /**
  * Handle incoming HID input report
@@ -291,23 +287,17 @@ function handleStatusPacket(packet: Uint8Array): void {
     deviceStore.getState().setBarLength(BAR_LENGTHS[barCode]);
   }
   
-  // Real-time bank slot parsing from STATUS packets (v1.5 - re-enabled with debounce)
+  // Real-time bank slot parsing from STATUS packets - DISABLED
   // 
-  // This feature parses all 7 slot configs from bytes 9-63 of STATUS packets,
-  // enabling real-time UI updates when the MOOER Studio app changes settings.
+  // This feature was intended to detect external changes (from MOOER Studio app),
+  // but the STATUS packet slot data appears to be incorrect/stale and was
+  // overwriting correct data set by Mode 0x93/0x94/0x97 confirmation packets.
   //
-  // DEBOUNCE: We skip parsing for 500ms after any user-initiated action to prevent
-  // race conditions where stale STATUS packets overwrite user changes.
-  const COOLDOWN_MS = 500;
-  const timeSinceUserAction = deviceStore.getState().getTimeSinceUserAction();
-  const isStable = timeSinceUserAction > COOLDOWN_MS;
-  
-  if (state.connectionComplete && state.currentBank !== null && isStable) {
-    const bankSlots = parseCurrentBankSlots(packet);
-    if (bankSlots) {
-      deviceStore.getState().updateCurrentBankSlots(state.currentBank, bankSlots);
-    }
-  }
+  // Slot grid data now comes from:
+  // - Type 0x69 packet (initial full grid load on connect)
+  // - Mode 0x93/0x94/0x97 packets (slot change confirmations)
+  //
+  // TODO: Investigate STATUS packet slot data format if external sync is needed.
 }
 
 /**
@@ -353,6 +343,7 @@ function handleSettingsPacket(packet: Uint8Array): void {
     }
   }
   // Mode 0x93: Genre/Pattern change
+  // NOTE: Time signature is NOT set here - wait for Mode 0x94 confirmation packet
   else if (mode === STATE_GENRE_PATTERN) {
     const genreNum = packet[5];
     const pattern = packet[6];
@@ -362,8 +353,9 @@ function handleSettingsPacket(packet: Uint8Array): void {
       genreNum !== state.currentGenreNum ||
       pattern !== state.currentPattern
     ) {
-      const timeSig = getTimeSignature(genreNum, pattern);
-      deviceStore.getState().setGenrePattern(genreNum, genre, pattern, timeSig);
+      // Use current time sig or placeholder - actual value comes from Mode 0x94
+      const currentTimeSig = state.currentTimeSig ?? "?/?";
+      deviceStore.getState().setGenrePattern(genreNum, genre, pattern, currentTimeSig);
       
       addOutput(
         `Genre/Pattern changed: ${genre} / Pattern ${pattern + 1}`,
@@ -373,9 +365,10 @@ function handleSettingsPacket(packet: Uint8Array): void {
     
     // Update the slot grid with this slot's genre/pattern info
     if (state.currentBank !== null && state.currentSlot !== null) {
-      const timeSig = getTimeSignature(genreNum, pattern);
       // Get existing slot data from grid (already loaded from Type 0x69)
       const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
+      // Preserve existing time sig - actual value comes from Mode 0x94 packet
+      const timeSig = existingSlot?.timeSig ?? state.currentTimeSig ?? "?/?";
       
       const slotInfo: SlotInfo = {
         genreNum,
@@ -415,7 +408,51 @@ function handleSettingsPacket(packet: Uint8Array): void {
       }
     }
   }
-  // Modes 0x94, 0x97: Confirmation packets (silent)
+  // Mode 0x94: Time Signature Confirmation
+  // Packet format: AA 55 03 00 94 <numerator> <denominator> <crc_hi> <crc_lo>
+  else if (mode === STATE_TIME_SIG_CONFIRM) {
+    const tsNum = packet[5];
+    const tsDen = packet[6];
+    const timeSig = `${tsNum}/${tsDen}`;
+    
+    if (timeSig !== state.currentTimeSig) {
+      deviceStore.getState().setTimeSig(timeSig);
+      addOutput(`Time signature confirmed: ${timeSig}`, "SETTINGS_CHANGE");
+    }
+    
+    // Update slot grid with confirmed time signature
+    if (state.currentBank !== null && state.currentSlot !== null) {
+      const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
+      if (existingSlot) {
+        deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
+          ...existingSlot,
+          timeSig,
+        });
+      }
+    }
+  }
+  // Mode 0x97: Bar Length Confirmation
+  // Packet format: AA 55 03 00 97 <bar_code> 00 <crc_hi> <crc_lo>
+  else if (mode === STATE_BAR_LENGTH_CONFIRM) {
+    const barCode = packet[5];
+    const barLength = BAR_CODE_MAP[barCode] ?? 4;
+    
+    if (barLength !== state.currentBarLength) {
+      deviceStore.getState().setBarLength(barLength);
+      addOutput(`Bar length confirmed: ${barLength} bars`, "SETTINGS_CHANGE");
+    }
+    
+    // Update slot grid with confirmed bar length
+    if (state.currentBank !== null && state.currentSlot !== null) {
+      const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
+      if (existingSlot) {
+        deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
+          ...existingSlot,
+          barLength,
+        });
+      }
+    }
+  }
 }
 
 /**

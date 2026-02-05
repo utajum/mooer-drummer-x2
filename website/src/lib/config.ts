@@ -15,6 +15,15 @@ export const DRUMMER_X2 = {
 // Index 0 = 0b00, Index 1 = 0b01, etc.
 export const BAR_LENGTHS = [8, 4, 1, 2] as const;
 
+// Bar code to bar length mapping (used in Mode 0x97 and Type 0x69 parsing)
+// Bar code is sent in confirmation packets (Mode 0x97) and slot records
+export const BAR_CODE_MAP: Record<number, number> = {
+  0x01: 2,  // 2 bars
+  0x02: 1,  // 1 bar
+  0x04: 4,  // 4 bars
+  0x08: 8,  // 8 bars
+};
+
 // Genre names (index matches protocol genre number)
 export const GENRES = [
   "Pop",
@@ -47,7 +56,8 @@ export const STATE_RUNNING = 0x95;
 export const STATE_BPM_CHANGE = 0x96;
 export const STATE_GENRE_PATTERN = 0x93;
 export const STATE_BANK_CHANGE = 0x91;
-export const STATE_BAR_LENGTH = 0x97; // Bar length / time signature update
+export const STATE_TIME_SIG_CONFIRM = 0x94;  // Time signature confirmation (byte5=num, byte6=den)
+export const STATE_BAR_LENGTH_CONFIRM = 0x97; // Bar length confirmation (byte5=bar_code)
 
 // Beat position resolution (subdivisions per beat)
 // Formula: maxBeatPosition = barLength × beatsPerBar × BEAT_RESOLUTION

@@ -122,6 +122,7 @@ export interface DeviceStoreActions {
     pattern: number,
     timeSig: string
   ) => void;
+  setTimeSig: (timeSig: string) => void;
   setBarLength: (barLength: number) => void;
   setBank: (bank: number) => void;
   setSlot: (slot: number) => void;
@@ -297,7 +298,8 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
           genreNum: currentGenreNum,
           patternNum: currentPattern,
           genreName: currentGenre,
-          timeSig: currentTimeSig,
+          // Preserve existing timeSig from Type 0x69 - Mode 0x94 will update if needed
+          timeSig: existingSlot?.timeSig ?? currentTimeSig,
           barLength: existingSlot?.barLength ?? 4,
           tempo: existingSlot?.tempo ?? state.currentBpm ?? 110,
           isLoaded: true,
@@ -320,6 +322,8 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
         });
       }
     },
+
+    setTimeSig: (currentTimeSig) => set({ currentTimeSig }),
 
     setBarLength: (currentBarLength) => set({ currentBarLength }),
 
