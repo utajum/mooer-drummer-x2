@@ -2,7 +2,7 @@
 // Handles MIDI device connection and message sending
 
 import { midiStore, getMidiState } from "../../stores/midiStore";
-import { addOutput } from "../ui/log";
+import { addOutput, logError } from "../ui/log";
 import { updateMIDIStatusUI } from "../ui/statusDisplay";
 import { MIDI_CLOCK, MIDI_START, MIDI_STOP } from "../protocol/constants";
 import { stopMIDIClock } from "./midiClock";
@@ -30,8 +30,7 @@ export async function initMIDI(): Promise<boolean> {
 
     return true;
   } catch (error) {
-    const err = error as Error;
-    addOutput(`MIDI access denied: ${err.message}`, "MIDI_ERROR");
+    logError(error, "MIDI access denied");
     return false;
   }
 }
@@ -176,8 +175,7 @@ export function sendMIDIMessage(data: number | number[]): boolean {
     state.selectedOutput.send(message);
     return true;
   } catch (error) {
-    const err = error as Error;
-    addOutput(`MIDI send error: ${err.message}`, "MIDI_ERROR");
+    logError(error, "MIDI send error");
     return false;
   }
 }

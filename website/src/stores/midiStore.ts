@@ -3,7 +3,7 @@
 
 import { createStore } from "zustand/vanilla";
 
-export interface MIDIStoreState {
+export type MIDIStoreState = {
   // Web MIDI Access object
   midiAccess: MIDIAccess | null;
 
@@ -23,9 +23,9 @@ export interface MIDIStoreState {
 
   // Clock running state
   clockRunning: boolean;
-}
+};
 
-export interface MIDIStoreActions {
+export type MIDIStoreActions = {
   // MIDI Access
   setMidiAccess: (access: MIDIAccess | null) => void;
 
@@ -46,7 +46,7 @@ export interface MIDIStoreActions {
 
   // Reset
   reset: () => void;
-}
+};
 
 const initialState: MIDIStoreState = {
   midiAccess: null,

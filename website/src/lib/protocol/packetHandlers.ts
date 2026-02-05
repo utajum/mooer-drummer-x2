@@ -23,10 +23,11 @@ import {
   NUM_SLOTS,
 } from "./constants";
 import {
-  onDrummerStateChange,
-  onDrummerBpmChange,
+  syncDrummerToMidiOut,
   sendMIDISongPosition,
 } from "../midi/midiClock";
+
+import type { DeviceStateSnapshot } from "../../stores/deviceStore";
 
 // Buffer for accumulating Type 0x69 slot grid data across multiple packets
 let slotGridDataBuffer: number[] = [];
@@ -156,7 +157,7 @@ function handleStateChange(stateByte: number, beatPos: number): boolean {
   if (stateByte === STATE_STOPPED && state.currentState === "RUNNING") {
     deviceStore.getState().setState("STOPPED");
     deviceStore.getState().setPlayingBankSlot(null, null);
-    onDrummerStateChange("STOPPED");
+    syncDrummerToMidiOut();
     return false;
   }
 
@@ -178,7 +179,7 @@ function handleStateChange(stateByte: number, beatPos: number): boolean {
         deviceStore.getState().setPlayingBankSlot(state.currentBank, slot);
       }
 
-      onDrummerStateChange("RUNNING");
+      syncDrummerToMidiOut();
     } else {
       // Stale 0x95 packet with beatPos=0, ignore it
       return true;
@@ -263,7 +264,7 @@ function handleStatusPacket(packet: Uint8Array): void {
  */
 function handleBpmChange(
   packet: Uint8Array,
-  state: ReturnType<typeof getDeviceState>
+  state: DeviceStateSnapshot
 ): void {
   const bpmLo = packet[5];
   const bpmHi = packet[6];
@@ -275,19 +276,20 @@ function handleBpmChange(
 
   // Only trigger MIDI sync after connection complete
   if (state.connectionComplete) {
-    onDrummerBpmChange(bpm);
+    syncDrummerToMidiOut();
   }
 
   // Update the current slot's tempo in the grid
-  updateCurrentSlotTempo(state, bpm);
+  updateCurrentSlotProperty(state, "tempo", bpm);
 }
 
 /**
- * Update current slot's tempo in the grid
+ * Generic helper to update a single property on the current slot
  */
-function updateCurrentSlotTempo(
-  state: ReturnType<typeof getDeviceState>,
-  bpm: number
+function updateCurrentSlotProperty<K extends keyof SlotInfo>(
+  state: DeviceStateSnapshot,
+  property: K,
+  value: SlotInfo[K]
 ): void {
   if (state.currentBank === null || state.currentSlot === null) return;
 
@@ -295,7 +297,7 @@ function updateCurrentSlotTempo(
   if (existingSlot) {
     deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
       ...existingSlot,
-      tempo: bpm,
+      [property]: value,
     });
   }
 }
@@ -305,7 +307,7 @@ function updateCurrentSlotTempo(
  */
 function handleGenrePatternChange(
   packet: Uint8Array,
-  state: ReturnType<typeof getDeviceState>
+  state: DeviceStateSnapshot
 ): void {
   const genreNum = packet[5];
   const pattern = packet[6];
@@ -324,9 +326,10 @@ function handleGenrePatternChange(
 
 /**
  * Update current slot's genre/pattern in the grid
+ * (This one has special logic so it's kept separate from the generic helper)
  */
 function updateCurrentSlotGenrePattern(
-  state: ReturnType<typeof getDeviceState>,
+  state: DeviceStateSnapshot,
   genreNum: number,
   pattern: number,
   genre: string
@@ -356,7 +359,7 @@ function updateCurrentSlotGenrePattern(
  */
 function handleBankSlotChange(
   packet: Uint8Array,
-  state: ReturnType<typeof getDeviceState>
+  state: DeviceStateSnapshot
 ): void {
   const bank = packet[5];
   const slot = packet[6];
@@ -379,7 +382,7 @@ function handleBankSlotChange(
  */
 function handleTimeSigConfirm(
   packet: Uint8Array,
-  state: ReturnType<typeof getDeviceState>
+  state: DeviceStateSnapshot
 ): void {
   const tsNum = packet[5];
   const tsDen = packet[6];
@@ -390,25 +393,7 @@ function handleTimeSigConfirm(
   }
 
   // Update slot grid with confirmed time signature
-  updateCurrentSlotTimeSig(state, timeSig);
-}
-
-/**
- * Update current slot's time signature in the grid
- */
-function updateCurrentSlotTimeSig(
-  state: ReturnType<typeof getDeviceState>,
-  timeSig: string
-): void {
-  if (state.currentBank === null || state.currentSlot === null) return;
-
-  const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
-  if (existingSlot) {
-    deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
-      ...existingSlot,
-      timeSig,
-    });
-  }
+  updateCurrentSlotProperty(state, "timeSig", timeSig);
 }
 
 /**
@@ -416,7 +401,7 @@ function updateCurrentSlotTimeSig(
  */
 function handleBarLengthConfirm(
   packet: Uint8Array,
-  state: ReturnType<typeof getDeviceState>
+  state: DeviceStateSnapshot
 ): void {
   const barCode = packet[5];
   const barLength = BAR_CODE_MAP[barCode] ?? 4;
@@ -426,25 +411,7 @@ function handleBarLengthConfirm(
   }
 
   // Update slot grid with confirmed bar length
-  updateCurrentSlotBarLength(state, barLength);
-}
-
-/**
- * Update current slot's bar length in the grid
- */
-function updateCurrentSlotBarLength(
-  state: ReturnType<typeof getDeviceState>,
-  barLength: number
-): void {
-  if (state.currentBank === null || state.currentSlot === null) return;
-
-  const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
-  if (existingSlot) {
-    deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
-      ...existingSlot,
-      barLength,
-    });
-  }
+  updateCurrentSlotProperty(state, "barLength", barLength);
 }
 
 /**
@@ -514,7 +481,7 @@ function handleExtendedStatus(packet: Uint8Array): void {
 
     // Only trigger MIDI sync after connection complete
     if (state.connectionComplete) {
-      onDrummerBpmChange(globalBpm);
+      syncDrummerToMidiOut();
     }
   }
 
@@ -550,14 +517,6 @@ export function resetSlotGridBuffer(): void {
  * This eliminates the need to enumerate slots individually - we get all data at once!
  */
 function parseAndStoreSlotGrid(data: number[]): void {
-  // Bar code to bar length mapping (confirmed from analysis)
-  const barCodeMap: Record<number, number> = {
-    0x01: 2,
-    0x02: 1,
-    0x04: 4,
-    0x08: 8,
-  };
-
   // Default slot for invalid/unreadable records
   // IMPORTANT: Always push a slot for each record to maintain grid alignment
   const defaultSlot: SlotInfo = {
@@ -594,7 +553,7 @@ function parseAndStoreSlotGrid(data: number[]): void {
     }
 
     // Check for invalid bar codes - push placeholder to maintain alignment
-    if (!(barCode in barCodeMap)) {
+    if (!(barCode in BAR_CODE_MAP)) {
       slots.push({ ...defaultSlot });
       continue;
     }
@@ -606,7 +565,7 @@ function parseAndStoreSlotGrid(data: number[]): void {
       continue;
     }
 
-    const barLength = barCodeMap[barCode];
+    const barLength = BAR_CODE_MAP[barCode];
     const timeSig = `${timeSigNum}/${timeSigDenom}`;
     const genreName = GENRES[genreNum] || `Genre ${genreNum}`;
 
@@ -648,9 +607,4 @@ function parseAndStoreSlotGrid(data: number[]): void {
   }
 }
 
-/**
- * Check if slot grid has been parsed from Type 0x69
- */
-export function isSlotGridParsed(): boolean {
-  return slotGridParsed;
-}
+

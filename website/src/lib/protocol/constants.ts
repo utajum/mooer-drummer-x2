@@ -7,10 +7,6 @@ export const DRUMMER_X2 = {
   productId: 0x5703,
 } as const;
 
-// NOTE: Time signatures are now loaded directly from the device via Type 0x69 packet
-// which contains the complete 77-slot grid with per-slot time signature data.
-// No static lookup table needed!
-
 // Bar length encoding (upper 2 bits of byte 8)
 // Index 0 = 0b00, Index 1 = 0b01, etc.
 export const BAR_LENGTHS = [8, 4, 1, 2] as const;
@@ -70,13 +66,6 @@ export const CMD_MODE_PLAY_STOP = 0x92; // Play/Stop control
 export const CMD_MODE_PATTERN = 0x93; // Change pattern for current slot
 export const CMD_MODE_BPM = 0x96; // Change tempo
 
-// Tempo mode (Global vs Parts) - Type 0x02 packet with Mode 0x9A
-// CONFIRMED: Same packet format for both read and write!
-// Set Global: AA 55 02 00 9A 00 E5 B7
-// Set Parts:  AA 55 02 00 9A 01 F5 96
-// Response: Device sends BPM packet (Type 0x03, Mode 0x96) showing new effective BPM
-export const STATE_TEMPO_MODE = 0x9a; // Tempo mode status/command byte
-
 // Play/Stop command bytes
 export const CMD_PLAY = 0x01;
 export const CMD_STOP = 0x00;
@@ -97,20 +86,6 @@ export const NUM_PATTERNS = 11;
 export const NUM_GENRES = 11;
 
 /**
- * Get time signature for a given genre and pattern
- * @deprecated Time signatures now come from Type 0x69 device packet directly
- * This function returns a fallback only - real data is in the slotGrid
- */
-export function getTimeSignature(
-  _genre: number | null,
-  _pattern: number | null
-): string {
-  // Time signatures are now loaded from device via Type 0x69 packet
-  // Return fallback - actual value comes from slotGrid[bank][slot].timeSig
-  return "4/4";
-}
-
-/**
  * Get genre name from genre number
  */
 export function getGenreName(genreNum: number | null): string {
@@ -118,31 +93,4 @@ export function getGenreName(genreNum: number | null): string {
     return GENRES[genreNum];
   }
   return "Unknown";
-}
-
-/**
- * Get beats per bar from time signature string
- * @param timeSig - Time signature string like "4/4", "3/4", "6/8"
- * @returns Number of beats per bar (numerator of time signature)
- */
-export function getBeatsPerBar(timeSig: string): number {
-  const match = /^(\d+)\//.exec(timeSig);
-  if (match) {
-    return Number.parseInt(match[1], 10);
-  }
-  return 4; // Default to 4/4
-}
-
-/**
- * Calculate max beat position for a pattern
- * @param barLength - Number of bars in the pattern (1, 2, 4, or 8)
- * @param timeSig - Time signature string like "4/4"
- * @returns Maximum beat position value
- */
-export function calculateMaxBeatPosition(
-  barLength: number,
-  timeSig: string
-): number {
-  const beatsPerBar = getBeatsPerBar(timeSig);
-  return barLength * beatsPerBar * BEAT_RESOLUTION;
 }

@@ -3,23 +3,36 @@
 
 import { deviceStore, getDeviceState } from "../../stores/deviceStore";
 import { getMidiState } from "../../stores/midiStore";
-import { CMD_MODE_PATTERN, MIN_BPM, MAX_BPM } from "../protocol/constants";
+import { MIN_BPM, MAX_BPM } from "../protocol/constants";
 import {
   createConnectPacket,
   createStateRequestPacket,
-  createSettingsPacket,
   createPlayPacket,
   createStopPacket,
   createBankSlotPacket,
   createBpmPacket,
+  createGenrePatternPacket,
 } from "../protocol/packets";
 import {
   handleInputReport,
   resetSlotGridBuffer,
 } from "../protocol/packetHandlers";
-import { addOutput } from "../ui/log";
+import { addOutput, logError } from "../ui/log";
 import { updateStatus, clearDeviceInfo } from "../ui/statusDisplay";
-import { syncDrummerToMIDI } from "../midi/midiClock";
+import { syncDrummerToMidiOut } from "../midi/midiClock";
+
+/**
+ * Update connection button states (connect, disconnect, play/pause)
+ */
+function setConnectionButtonStates(connected: boolean): void {
+  const connectBtn = document.getElementById("connectBtn") as HTMLButtonElement | null;
+  const disconnectBtn = document.getElementById("disconnectBtn") as HTMLButtonElement | null;
+  const playPauseBtn = document.getElementById("playPauseBtn") as HTMLButtonElement | null;
+
+  if (connectBtn) connectBtn.disabled = connected;
+  if (disconnectBtn) disconnectBtn.disabled = !connected;
+  if (playPauseBtn) playPauseBtn.disabled = !connected;
+}
 
 // NOTE: Slot enumeration is no longer needed!
 // Type 0x69 packet contains the complete slot grid (77 slots) in one response.
@@ -49,8 +62,7 @@ export async function requestDeviceList(): Promise<void> {
       await scanForDevices();
     }
   } catch (error) {
-    const err = error as Error;
-    addOutput(`Error: ${err.message}`, "ERROR");
+    logError(error, "Error");
   }
 }
 
@@ -74,7 +86,7 @@ export async function scanForDevices(): Promise<void> {
     if (err.name === "NotAllowedError") {
       addOutput("Device selection was cancelled", "INFO");
     } else {
-      addOutput(`Error: ${err.message}`, "ERROR");
+      logError(error, "Error");
     }
   }
 }
@@ -102,14 +114,7 @@ export async function connectToDevice(
     addOutput("Device opened", "SUCCESS");
 
     updateStatus("connected");
-
-    // Update button states
-    const connectBtn = document.getElementById("connectBtn");
-    const disconnectBtn = document.getElementById("disconnectBtn");
-    const playPauseBtn = document.getElementById("playPauseBtn");
-    if (connectBtn) (connectBtn as HTMLButtonElement).disabled = true;
-    if (disconnectBtn) (disconnectBtn as HTMLButtonElement).disabled = false;
-    if (playPauseBtn) (playPauseBtn as HTMLButtonElement).disabled = false;
+    setConnectionButtonStates(true);
 
     // Set up input report listener
     selectedDevice.addEventListener("inputreport", handleInputReport);
@@ -142,7 +147,7 @@ export async function connectToDevice(
           "Drummer already running - initiating MIDI sync",
           "MIDI_INFO"
         );
-        syncDrummerToMIDI();
+        syncDrummerToMidiOut();
       }
 
       // Slot grid is automatically loaded from Type 0x69 packet - no enumeration needed!
@@ -152,8 +157,7 @@ export async function connectToDevice(
       }
     }, 500);
   } catch (error) {
-    const err = error as Error;
-    addOutput(`Connection error: ${err.message}`, "ERROR");
+    logError(error, "Connection error");
     updateStatus("error");
   }
 }
@@ -177,20 +181,12 @@ export async function disconnectDevice(): Promise<void> {
     }
 
     deviceStore.getState().setDevice(null);
-
-    // Update button states
-    const connectBtn = document.getElementById("connectBtn");
-    const disconnectBtn = document.getElementById("disconnectBtn");
-    const playPauseBtn = document.getElementById("playPauseBtn");
-    if (connectBtn) (connectBtn as HTMLButtonElement).disabled = false;
-    if (disconnectBtn) (disconnectBtn as HTMLButtonElement).disabled = true;
-    if (playPauseBtn) (playPauseBtn as HTMLButtonElement).disabled = true;
+    setConnectionButtonStates(false);
 
     updateStatus("not connected");
     clearDeviceInfo();
   } catch (error) {
-    const err = error as Error;
-    addOutput(`Disconnect error: ${err.message}`, "ERROR");
+    logError(error, "Disconnect error");
   }
 }
 
@@ -206,8 +202,7 @@ async function sendConnectRequest(): Promise<void> {
     await state.device.sendReport(0, packet as BufferSource);
     addOutput("Sent CONNECT request (Type 0x01)", "SENT");
   } catch (error) {
-    const err = error as Error;
-    addOutput(`Send error: ${err.message}`, "ERROR");
+    logError(error, "Send error");
   }
 }
 
@@ -224,8 +219,7 @@ export async function sendStateRequest(): Promise<void> {
     await state.device.sendReport(0, packet as BufferSource);
     addOutput("Sent STATE request (Type 0x02)", "SENT");
   } catch (error) {
-    const err = error as Error;
-    addOutput(`Send error: ${err.message}`, "ERROR");
+    logError(error, "Send error");
   }
 }
 
@@ -256,8 +250,7 @@ export async function sendBankSlotChange(
     await new Promise((resolve) => setTimeout(resolve, 50));
     await sendStateRequest();
   } catch (error) {
-    const err = error as Error;
-    addOutput(`Send error: ${err.message}`, "ERROR");
+    logError(error, "Send error");
   }
 }
 
@@ -276,7 +269,7 @@ export async function sendPatternChange(
     return;
   }
 
-  const packet = createSettingsPacket(CMD_MODE_PATTERN, [genre, pattern]);
+  const packet = createGenrePatternPacket(genre, pattern);
   try {
     await state.device.sendReport(0, packet as BufferSource);
     addOutput(
@@ -284,8 +277,7 @@ export async function sendPatternChange(
       "SENT"
     );
   } catch (error) {
-    const err = error as Error;
-    addOutput(`Send error: ${err.message}`, "ERROR");
+    logError(error, "Send error");
   }
 }
 
@@ -335,8 +327,7 @@ export async function sendPlayCommand(): Promise<void> {
     // Update store
     deviceStore.getState().setIsPlaying(true);
   } catch (error) {
-    const err = error as Error;
-    addOutput(`Send error: ${err.message}`, "ERROR");
+    logError(error, "Send error");
   }
 }
 
@@ -358,8 +349,7 @@ export async function sendStopCommand(): Promise<void> {
     // Update store
     deviceStore.getState().setIsPlaying(false);
   } catch (error) {
-    const err = error as Error;
-    addOutput(`Send error: ${err.message}`, "ERROR");
+    logError(error, "Send error");
   }
 }
 

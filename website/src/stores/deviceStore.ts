@@ -15,7 +15,7 @@ export type DeviceState = "RUNNING" | "STOPPED" | null;
 export type TempoMode = "global" | "parts";
 
 // Slot info structure - contains the genre/pattern assignment for a slot
-export interface SlotInfo {
+export type SlotInfo = {
   genreNum: number;
   patternNum: number;
   genreName: string;
@@ -23,23 +23,23 @@ export interface SlotInfo {
   barLength: number; // 1, 2, 4, or 8 bars
   tempo: number; // Per-slot tempo (used in Parts mode)
   isLoaded: boolean; // Whether this slot's data has been loaded from device
-}
+};
 
 // Pattern metadata from Type 0x69 packet
 // Stores per-pattern default settings (tempo, time sig, bar length)
 // Key format: "genre-pattern" (e.g., "9-5" for Country pattern 5)
-export interface PatternMetadata {
+export type PatternMetadata = {
   genreNum: number;
   patternNum: number;
   timeSig: string;
   barLength: number;
   tempo: number;
-}
+};
 
 // Slot enumeration state
 export type EnumerationState = "idle" | "running" | "complete" | "error";
 
-export interface DeviceStoreState {
+export type DeviceStoreState = {
   // WebHID device reference
   device: HIDDevice | null;
 
@@ -93,9 +93,9 @@ export interface DeviceStoreState {
   playingBank: number | null;
   playingSlot: number | null;
   playingProgress: number; // 0-100 percentage
-}
+};
 
-export interface DeviceStoreActions {
+export type DeviceStoreActions = {
   // Device connection
   setDevice: (device: HIDDevice | null) => void;
   setDeviceInfo: (name: string, firmware: string) => void;
@@ -157,7 +157,7 @@ export interface DeviceStoreActions {
 
   // Reset
   reset: () => void;
-}
+};
 
 // Create default slot grid with unloaded slots
 // Grid is 11 banks x 7 slots = 77 total slots
@@ -410,3 +410,12 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 // Export getState and subscribe for direct access
 export const getDeviceState = () => deviceStore.getState();
 export const subscribeDevice = deviceStore.subscribe;
+
+// Type alias for device state snapshot (used in UI components)
+export type DeviceStateSnapshot = ReturnType<typeof getDeviceState>;
+
+// Helper to check if device is fully connected and initialized
+export function isFullyConnected(): boolean {
+  const state = deviceStore.getState();
+  return !!(state.device?.opened && state.connectionComplete);
+}

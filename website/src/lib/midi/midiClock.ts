@@ -167,7 +167,7 @@ export function sendMIDISongPosition(position: number): void {
  * Sync handler: Called when DRUMMER X2 state changes
  * This is the main sync function that bridges drummer state to MIDI output
  */
-export function syncDrummerToMIDI(): void {
+export function syncDrummerToMidiOut(): void {
   const midiState = getMidiState();
   const deviceState = getDeviceState();
 
@@ -206,20 +206,6 @@ export function syncDrummerToMIDI(): void {
   ) {
     updateMIDIClockTempo(drummerBpm);
   }
-}
-
-/**
- * Called when DRUMMER X2 state changes (start/stop)
- */
-export function onDrummerStateChange(newState: "RUNNING" | "STOPPED"): void {
-  syncDrummerToMIDI();
-}
-
-/**
- * Called when DRUMMER X2 BPM changes
- */
-export function onDrummerBpmChange(newBpm: number): void {
-  syncDrummerToMIDI();
 }
 
 /**

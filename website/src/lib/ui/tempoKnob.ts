@@ -1,7 +1,7 @@
 // MOOER DRUMMER X2 - Cyberpunk Tempo Control
 // Potentiometer knob with vertical drag, tap tempo, and +/- buttons
 
-import { deviceStore, getDeviceState } from "../../stores/deviceStore";
+import { deviceStore, getDeviceState, isFullyConnected } from "../../stores/deviceStore";
 import { sendBpmChange } from "../device/deviceCommunication";
 import { addOutput } from "./log";
 import { MIN_BPM, MAX_BPM } from "../protocol/constants";
@@ -141,14 +141,15 @@ export function initTempoControl(): void {
  * Subscribe to device store changes to update the control
  */
 export function subscribeTempoControl(): void {
+  let wasConnected = isFullyConnected();
+
   deviceStore.subscribe((state, prevState) => {
     // Update enabled state based on device connection
-    const isConnected = state.device !== null && state.connectionComplete;
-    const wasConnected =
-      prevState.device !== null && prevState.connectionComplete;
+    const connected = isFullyConnected();
 
-    if (isConnected !== wasConnected) {
-      setTempoControlEnabled(isConnected);
+    if (connected !== wasConnected) {
+      setTempoControlEnabled(connected);
+      wasConnected = connected;
     }
 
     // Update knob visual when BPM changes (prefer targetBpm for responsiveness, fallback to currentBpm)

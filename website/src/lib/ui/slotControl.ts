@@ -1,7 +1,12 @@
 // MOOER DRUMMER X2 - Slot Control (Genre Dropdown + Pattern Buttons)
 // Handles genre/pattern selection for the current slot
 
-import { getDeviceState, subscribeDevice } from "../../stores/deviceStore";
+import {
+  getDeviceState,
+  subscribeDevice,
+  isFullyConnected,
+  type DeviceStateSnapshot,
+} from "../../stores/deviceStore";
 import { GENRES, NUM_PATTERNS } from "../protocol/constants";
 import { sendPatternChange } from "../device/deviceCommunication";
 import { sendSaveCommand } from "./tempoModeControl";
@@ -163,22 +168,15 @@ function updateControlsEnabled(enabled: boolean): void {
 }
 
 /**
- * Check if device is connected
- */
-function isDeviceConnected(state: ReturnType<typeof getDeviceState>): boolean {
-  return !!(state.device?.opened && state.connectionComplete);
-}
-
-/**
  * Handle connection state change
  */
 function handleConnectionChange(
-  isConnected: boolean,
-  state: ReturnType<typeof getDeviceState>
+  connected: boolean,
+  state: DeviceStateSnapshot
 ): void {
-  updateControlsEnabled(isConnected);
+  updateControlsEnabled(connected);
 
-  if (isConnected) {
+  if (connected) {
     // When connection completes, update controls with current values
     if (state.currentGenreNum !== null) {
       updateGenreDropdown(state.currentGenreNum);
@@ -192,9 +190,7 @@ function handleConnectionChange(
 /**
  * Handle slot selection change - update UI from slot grid
  */
-function handleSlotSelectionChange(
-  state: ReturnType<typeof getDeviceState>
-): void {
+function handleSlotSelectionChange(state: DeviceStateSnapshot): void {
   if (state.selectedBank === null || state.selectedSlot === null) return;
 
   const slotInfo = state.slotGrid[state.selectedBank]?.[state.selectedSlot];
@@ -207,9 +203,7 @@ function handleSlotSelectionChange(
 /**
  * Handle enumeration completion - update UI from device state
  */
-function handleEnumerationComplete(
-  state: ReturnType<typeof getDeviceState>
-): void {
+function handleEnumerationComplete(state: DeviceStateSnapshot): void {
   if (state.currentGenreNum !== null) {
     updateGenreDropdown(state.currentGenreNum);
   }
@@ -223,13 +217,15 @@ function handleEnumerationComplete(
  * Uses Zustand's provided prevState parameter for accurate change detection
  */
 export function subscribeSlotControl(): void {
+  let wasConnected = isFullyConnected();
+
   subscribeDevice((state, prevState) => {
     // Connection state changed
-    const isConnected = isDeviceConnected(state);
-    const wasConnected = isDeviceConnected(prevState);
+    const connected = isFullyConnected();
 
-    if (isConnected !== wasConnected) {
-      handleConnectionChange(isConnected, state);
+    if (connected !== wasConnected) {
+      handleConnectionChange(connected, state);
+      wasConnected = connected;
     }
 
     // Genre changed from device

@@ -61,3 +61,11 @@ export function clearOutput(): void {
     log.innerHTML = "";
   }
 }
+
+/**
+ * Log an error with context - helper for catch blocks
+ */
+export function logError(error: unknown, context: string): void {
+  const err = error as Error;
+  addOutput(`${context}: ${err.message}`, "ERROR");
+}

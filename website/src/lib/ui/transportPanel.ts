@@ -1,8 +1,12 @@
 // MOOER DRUMMER X2 - Transport Control Panel
 // Handles the Song Grid UI with banks and slots
 
-import { deviceStore, getDeviceState } from "../../stores/deviceStore";
-import type { SlotInfo } from "../../stores/deviceStore";
+import {
+  deviceStore,
+  getDeviceState,
+  type SlotInfo,
+  type DeviceStateSnapshot,
+} from "../../stores/deviceStore";
 import { NUM_BANKS, NUM_SLOTS } from "../protocol/constants";
 import {
   sendBankSlotChange,
@@ -385,12 +389,10 @@ export function updatePlayButton(isPlaying: boolean): void {
   }
 }
 
-type DeviceStateType = ReturnType<typeof getDeviceState>;
-
 /**
  * Handle selected slot change - update UI
  */
-function handleSelectedSlotChange(state: DeviceStateType): void {
+function handleSelectedSlotChange(state: DeviceStateSnapshot): void {
   if (state.selectedBank !== null && state.selectedSlot !== null) {
     updateSlotSelection(state.selectedBank, state.selectedSlot);
   }
@@ -400,8 +402,8 @@ function handleSelectedSlotChange(state: DeviceStateType): void {
  * Handle playing slot change - update UI with progress bar clearing
  */
 function handlePlayingSlotChange(
-  state: DeviceStateType,
-  prevState: DeviceStateType
+  state: DeviceStateSnapshot,
+  prevState: DeviceStateSnapshot
 ): void {
   updatePlayingSlot(
     state.playingBank,
@@ -414,7 +416,7 @@ function handlePlayingSlotChange(
 /**
  * Handle playing progress change - update progress bar
  */
-function handleProgressChange(state: DeviceStateType): void {
+function handleProgressChange(state: DeviceStateSnapshot): void {
   if (state.playingBank !== null && state.playingSlot !== null) {
     updateSlotProgress(
       state.playingBank,
@@ -429,8 +431,8 @@ function handleProgressChange(state: DeviceStateType): void {
  * Returns true if state was mutated (caller should set isUpdating flag)
  */
 function handlePlaybackStateChange(
-  state: DeviceStateType,
-  prevState: DeviceStateType
+  state: DeviceStateSnapshot,
+  prevState: DeviceStateSnapshot
 ): boolean {
   updatePlayButton(state.isPlaying);
 
@@ -453,7 +455,7 @@ function handlePlaybackStateChange(
  * Handle device bank/slot change - sync to selected state
  * Returns true if state was mutated (caller should set isUpdating flag)
  */
-function handleDeviceBankSlotChange(state: DeviceStateType): boolean {
+function handleDeviceBankSlotChange(state: DeviceStateSnapshot): boolean {
   if (state.currentBank === null) return false;
 
   const slotIdx = state.currentSlot ?? 0;
@@ -475,7 +477,7 @@ function handleDeviceBankSlotChange(state: DeviceStateType): boolean {
 /**
  * Handle slot grid info change - update current slot display
  */
-function handleSlotGridChange(state: DeviceStateType): void {
+function handleSlotGridChange(state: DeviceStateSnapshot): void {
   if (state.currentBank === null || state.currentSlot === null) return;
 
   const info = state.slotGrid[state.currentBank]?.[state.currentSlot];

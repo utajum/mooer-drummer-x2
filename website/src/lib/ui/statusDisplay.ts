@@ -5,6 +5,8 @@ import {
   deviceStore,
   subscribeDevice,
   getDeviceState,
+  isFullyConnected,
+  type DeviceStateSnapshot,
 } from "../../stores/deviceStore";
 import { subscribeMidi, getMidiState } from "../../stores/midiStore";
 
@@ -102,13 +104,10 @@ export function updateMIDIBpmDisplay(): void {
   }
 }
 
-// Type alias for device state
-type DeviceStateType = ReturnType<typeof getDeviceState>;
-
 /**
  * Update device info display (name, firmware version)
  */
-function updateDeviceInfoDisplay(state: DeviceStateType): void {
+function updateDeviceInfoDisplay(state: DeviceStateSnapshot): void {
   const deviceNameEl = document.getElementById("deviceName");
   const firmwareEl = document.getElementById("firmwareVersion");
   const deviceInfoEl = document.getElementById("deviceInfo");
@@ -125,7 +124,7 @@ function updateDeviceInfoDisplay(state: DeviceStateType): void {
 /**
  * Update pattern info display (time sig, bar length only - other info shown in slot grid)
  */
-function updatePatternInfoDisplay(state: DeviceStateType): void {
+function updatePatternInfoDisplay(state: DeviceStateSnapshot): void {
   const timeSigEl = document.getElementById("timeSig");
   const barLengthEl = document.getElementById("barLength");
 
@@ -137,7 +136,7 @@ function updatePatternInfoDisplay(state: DeviceStateType): void {
 /**
  * Update tempo mode display element
  */
-function updateTempoModeElement(state: DeviceStateType): void {
+function updateTempoModeElement(state: DeviceStateSnapshot): void {
   const tempoModeEl = document.getElementById("tempoModeDisplay");
   if (!tempoModeEl) return;
 
@@ -152,20 +151,19 @@ function updateTempoModeElement(state: DeviceStateType): void {
 /**
  * Handle device connection change (play button state, playback bar state, tempo mode reset)
  */
-function handleDeviceConnectionChange(state: DeviceStateType): void {
+function handleDeviceConnectionChange(state: DeviceStateSnapshot): void {
   const playBtn = document.getElementById("playPauseBtn") as HTMLButtonElement;
   const playbackBar = document.getElementById("playbackBar");
 
-  // Use same logic as tempoControl: device exists AND connectionComplete
-  const isFullyConnected = state.device?.opened && state.connectionComplete;
+  const connected = isFullyConnected();
 
   if (playBtn) {
-    playBtn.disabled = !isFullyConnected;
+    playBtn.disabled = !connected;
   }
 
   // Enable/disable the playback bar based on connection state
   if (playbackBar) {
-    if (isFullyConnected) {
+    if (connected) {
       playbackBar.classList.remove("disabled");
     } else {
       playbackBar.classList.add("disabled");
