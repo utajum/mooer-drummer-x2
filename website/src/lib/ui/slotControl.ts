@@ -1,18 +1,20 @@
 // MOOER DRUMMER X2 - Slot Control (Genre Dropdown + Pattern Buttons)
 // Handles genre/pattern selection for the current slot
 
-import { getDeviceState, subscribeDevice } from "../stores/deviceStore";
-import { GENRES, NUM_PATTERNS } from "./config";
-import { sendPatternChange } from "./deviceCommunication";
+import { getDeviceState, subscribeDevice } from "../../stores/deviceStore";
+import { GENRES, NUM_PATTERNS } from "../protocol/constants";
+import { sendPatternChange } from "../device/deviceCommunication";
 import { sendSaveCommand } from "./tempoModeControl";
-import { addOutput } from "./uiHelpers";
+import { addOutput } from "./log";
 
 /**
  * Initialize the slot control UI
  * Creates pattern buttons and binds event handlers
  */
 export function initSlotControl(): void {
-  const genreSelect = document.getElementById("genreSelect") as HTMLSelectElement;
+  const genreSelect = document.getElementById(
+    "genreSelect"
+  ) as HTMLSelectElement;
   const patternButtons = document.getElementById("patternButtons");
   const saveBtn = document.getElementById("slotSaveBtn");
 
@@ -50,7 +52,7 @@ export function initSlotControl(): void {
 function handleGenreChange(event: Event): void {
   const select = event.target as HTMLSelectElement;
   const genreIdx = Number.parseInt(select.value, 10);
-  
+
   if (Number.isNaN(genreIdx) || genreIdx < 0) {
     return;
   }
@@ -58,8 +60,11 @@ function handleGenreChange(event: Event): void {
   const state = getDeviceState();
   const currentPattern = state.currentPattern ?? 0;
 
-  addOutput(`Changing genre to ${GENRES[genreIdx]} (keeping pattern ${currentPattern + 1})`, "INFO");
-  
+  addOutput(
+    `Changing genre to ${GENRES[genreIdx]} (keeping pattern ${currentPattern + 1})`,
+    "INFO"
+  );
+
   // Send the genre/pattern change command
   sendPatternChange(genreIdx, currentPattern);
 }
@@ -74,8 +79,11 @@ function handlePatternClick(event: Event): void {
   const state = getDeviceState();
   const currentGenre = state.currentGenreNum ?? 0;
 
-  addOutput(`Changing pattern to ${patternIdx + 1} (keeping genre ${GENRES[currentGenre]})`, "INFO");
-  
+  addOutput(
+    `Changing pattern to ${patternIdx + 1} (keeping genre ${GENRES[currentGenre]})`,
+    "INFO"
+  );
+
   // Send the genre/pattern change command
   sendPatternChange(currentGenre, patternIdx);
 }
@@ -92,7 +100,9 @@ function handleSaveClick(): void {
  * Update genre dropdown selection
  */
 function updateGenreDropdown(genreIdx: number | null): void {
-  const genreSelect = document.getElementById("genreSelect") as HTMLSelectElement;
+  const genreSelect = document.getElementById(
+    "genreSelect"
+  ) as HTMLSelectElement;
   if (!genreSelect) return;
 
   if (genreIdx !== null && genreIdx >= 0 && genreIdx < GENRES.length) {
@@ -110,7 +120,7 @@ function updatePatternButtons(patternIdx: number | null): void {
   buttons.forEach((btn) => {
     const btnEl = btn as HTMLButtonElement;
     const btnPattern = Number.parseInt(btnEl.dataset.pattern || "-1", 10);
-    
+
     if (btnPattern === patternIdx) {
       btnEl.classList.add("active");
     } else {
@@ -123,7 +133,9 @@ function updatePatternButtons(patternIdx: number | null): void {
  * Enable/disable all controls based on connection state
  */
 function updateControlsEnabled(enabled: boolean): void {
-  const genreSelect = document.getElementById("genreSelect") as HTMLSelectElement;
+  const genreSelect = document.getElementById(
+    "genreSelect"
+  ) as HTMLSelectElement;
   const patternButtons = document.querySelectorAll(".pattern-btn");
   const saveBtn = document.getElementById("slotSaveBtn") as HTMLButtonElement;
   const controlBar = document.getElementById("slotControlBar");
@@ -165,7 +177,7 @@ function handleConnectionChange(
   state: ReturnType<typeof getDeviceState>
 ): void {
   updateControlsEnabled(isConnected);
-  
+
   if (isConnected) {
     // When connection completes, update controls with current values
     if (state.currentGenreNum !== null) {
@@ -180,9 +192,11 @@ function handleConnectionChange(
 /**
  * Handle slot selection change - update UI from slot grid
  */
-function handleSlotSelectionChange(state: ReturnType<typeof getDeviceState>): void {
+function handleSlotSelectionChange(
+  state: ReturnType<typeof getDeviceState>
+): void {
   if (state.selectedBank === null || state.selectedSlot === null) return;
-  
+
   const slotInfo = state.slotGrid[state.selectedBank]?.[state.selectedSlot];
   if (slotInfo?.isLoaded) {
     updateGenreDropdown(slotInfo.genreNum);
@@ -193,7 +207,9 @@ function handleSlotSelectionChange(state: ReturnType<typeof getDeviceState>): vo
 /**
  * Handle enumeration completion - update UI from device state
  */
-function handleEnumerationComplete(state: ReturnType<typeof getDeviceState>): void {
+function handleEnumerationComplete(
+  state: ReturnType<typeof getDeviceState>
+): void {
   if (state.currentGenreNum !== null) {
     updateGenreDropdown(state.currentGenreNum);
   }
@@ -211,7 +227,7 @@ export function subscribeSlotControl(): void {
     // Connection state changed
     const isConnected = isDeviceConnected(state);
     const wasConnected = isDeviceConnected(prevState);
-    
+
     if (isConnected !== wasConnected) {
       handleConnectionChange(isConnected, state);
     }
@@ -227,16 +243,19 @@ export function subscribeSlotControl(): void {
     }
 
     // Slot selection changed
-    const slotSelectionChanged = 
+    const slotSelectionChanged =
       state.selectedBank !== prevState.selectedBank ||
       state.selectedSlot !== prevState.selectedSlot;
-    
+
     if (slotSelectionChanged) {
       handleSlotSelectionChange(state);
     }
 
     // Enumeration completed
-    if (state.enumerationState === "complete" && prevState.enumerationState !== "complete") {
+    if (
+      state.enumerationState === "complete" &&
+      prevState.enumerationState !== "complete"
+    ) {
       handleEnumerationComplete(state);
     }
   });

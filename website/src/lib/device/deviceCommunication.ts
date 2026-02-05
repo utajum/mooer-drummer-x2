@@ -1,8 +1,9 @@
 // MOOER DRUMMER X2 - WebHID Device Communication
 // Handles USB HID device connection and data exchange
 
-import { deviceStore, getDeviceState } from "../stores/deviceStore";
-import { getMidiState } from "../stores/midiStore";
+import { deviceStore, getDeviceState } from "../../stores/deviceStore";
+import { getMidiState } from "../../stores/midiStore";
+import { CMD_MODE_PATTERN, MIN_BPM, MAX_BPM } from "../protocol/constants";
 import {
   createConnectPacket,
   createStateRequestPacket,
@@ -10,14 +11,15 @@ import {
   createPlayPacket,
   createStopPacket,
   createBankSlotPacket,
-  CMD_MODE_PATTERN,
-} from "./config";
+  createBpmPacket,
+} from "../protocol/packets";
 import {
   handleInputReport,
   resetSlotGridBuffer,
-} from "./packetHandlers";
-import { addOutput, updateStatus, clearDeviceInfo } from "./uiHelpers";
-import { syncDrummerToMIDI } from "./midiSync";
+} from "../protocol/packetHandlers";
+import { addOutput } from "../ui/log";
+import { updateStatus, clearDeviceInfo } from "../ui/statusDisplay";
+import { syncDrummerToMIDI } from "../midi/midiClock";
 
 // NOTE: Slot enumeration is no longer needed!
 // Type 0x69 packet contains the complete slot grid (77 slots) in one response.
@@ -121,34 +123,34 @@ export async function connectToDevice(
     // Send state request (Type 0x02)
     await sendStateRequest();
 
-      // Mark connection complete after init packets have been processed
-      // The Type 0x69 packet contains the complete slot grid, no enumeration needed!
-      setTimeout(() => {
-        deviceStore.getState().setConnectionComplete(true);
-        addOutput("Connection initialization complete", "INFO");
+    // Mark connection complete after init packets have been processed
+    // The Type 0x69 packet contains the complete slot grid, no enumeration needed!
+    setTimeout(() => {
+      deviceStore.getState().setConnectionComplete(true);
+      addOutput("Connection initialization complete", "INFO");
 
-        const state = getDeviceState();
-        const midiState = getMidiState();
+      const state = getDeviceState();
+      const midiState = getMidiState();
 
-        // If drummer is already running when connection completes, trigger sync
-        if (
-          state.currentState === "RUNNING" &&
-          state.currentBpm &&
-          midiState.selectedOutput
-        ) {
-          addOutput(
-            "Drummer already running - initiating MIDI sync",
-            "MIDI_INFO"
-          );
-          syncDrummerToMIDI();
-        }
+      // If drummer is already running when connection completes, trigger sync
+      if (
+        state.currentState === "RUNNING" &&
+        state.currentBpm &&
+        midiState.selectedOutput
+      ) {
+        addOutput(
+          "Drummer already running - initiating MIDI sync",
+          "MIDI_INFO"
+        );
+        syncDrummerToMIDI();
+      }
 
-        // Slot grid is automatically loaded from Type 0x69 packet - no enumeration needed!
-        // Check if grid was loaded
-        if (state.enumerationState === "complete") {
-          addOutput("Slot grid loaded from device (77 slots)", "SUCCESS");
-        }
-      }, 500);
+      // Slot grid is automatically loaded from Type 0x69 packet - no enumeration needed!
+      // Check if grid was loaded
+      if (state.enumerationState === "complete") {
+        addOutput("Slot grid loaded from device (77 slots)", "SUCCESS");
+      }
+    }, 500);
   } catch (error) {
     const err = error as Error;
     addOutput(`Connection error: ${err.message}`, "ERROR");
@@ -289,11 +291,30 @@ export async function sendPatternChange(
 
 /**
  * Send BPM change command (Type 0x03, Mode 0x96)
- * Uses the centralized store action for consistency
- * @param bpm - BPM value (40-255)
+ * Updates store state and sends HID packet to device
+ * @param bpm - BPM value (10-360)
  */
-export function sendBpmChange(bpm: number): void {
-  deviceStore.getState().setTargetBpm(bpm);
+export async function sendBpmChange(bpm: number): Promise<void> {
+  const state = getDeviceState();
+  if (!state.device?.opened) return;
+
+  const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpm)));
+
+  // Update store immediately for responsive UI
+  deviceStore.getState().setTargetBpm(clampedBpm);
+
+  try {
+    // Send BPM change to device using 16-bit little-endian encoding
+    const packet = createBpmPacket(clampedBpm);
+    await state.device.sendReport(0, packet as BufferSource);
+
+    // Wait for device to process, then request state update so UI reflects actual device state
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const statePacket = createStateRequestPacket();
+    await state.device.sendReport(0, statePacket as BufferSource);
+  } catch (err) {
+    console.error("BPM send error:", err);
+  }
 }
 
 /**
@@ -344,20 +365,20 @@ export async function sendStopCommand(): Promise<void> {
 
 /**
  * NOTE: Slot enumeration is no longer needed!
- * 
+ *
  * DISCOVERY (2026-02-02): The Type 0x69 packet contains the COMPLETE slot grid
  * with all 77 slots (11 banks × 7 slots) in bank-major order.
- * 
+ *
  * Each 8-byte record contains:
  * - Bar length
  * - Genre index
  * - Pattern index
  * - Time signature
  * - Tempo
- * 
+ *
  * The grid is automatically populated when the device responds to the
  * state request (Type 0x02 mode 0x90) on connection.
- * 
+ *
  * This eliminates the need to query each slot individually (which took ~8 seconds).
  * Now the entire grid loads instantly from a single response!
  */

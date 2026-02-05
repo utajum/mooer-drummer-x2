@@ -1,73 +1,12 @@
-// MOOER DRUMMER X2 - UI Helper Functions
+// MOOER DRUMMER X2 - Status Display
 // Updates DOM elements based on state changes
 
 import {
   deviceStore,
   subscribeDevice,
   getDeviceState,
-} from "../stores/deviceStore";
-import { subscribeMidi, getMidiState } from "../stores/midiStore";
-
-// Output log types for color coding
-type OutputType =
-  | "INFO"
-  | "ERROR"
-  | "SUCCESS"
-  | "PACKET"
-  | "SENT"
-  | "STATE_CHANGE"
-  | "BPM_CHANGE"
-  | "SETTINGS_CHANGE"
-  | "MIDI_INFO"
-  | "MIDI_ERROR"
-  | "MIDI_OUT"
-  | "MIDI_WARN";
-
-/**
- * Add a line to the output log
- */
-export function addOutput(
-  message: string,
-  type: OutputType = "INFO",
-  packet?: Uint8Array | null
-): void {
-  const log = document.getElementById("outputLog");
-  if (!log) return;
-
-  const line = document.createElement("div");
-  line.className = "output-line";
-
-  const timestamp = new Date().toLocaleTimeString();
-  const packetHex = packet
-    ? ` [${Array.from(packet.slice(0, 16))
-        .map((b) => b.toString(16).toUpperCase().padStart(2, "0"))
-        .join(" ")}...]`
-    : "";
-
-  line.innerHTML = `
-    <span class="output-timestamp">${timestamp}</span>
-    <span class="output-type">[${type}]</span>
-    <span class="output-data">${message}${packetHex}</span>
-  `;
-
-  log.appendChild(line);
-  log.scrollTop = log.scrollHeight;
-
-  // Limit log size
-  while (log.children.length > 500) {
-    log.firstChild?.remove();
-  }
-}
-
-/**
- * Clear the output log
- */
-export function clearOutput(): void {
-  const log = document.getElementById("outputLog");
-  if (log) {
-    log.innerHTML = "";
-  }
-}
+} from "../../stores/deviceStore";
+import { subscribeMidi, getMidiState } from "../../stores/midiStore";
 
 /**
  * Update USB device status display
@@ -177,8 +116,10 @@ function updateDeviceInfoDisplay(state: DeviceStateType): void {
 
   if (deviceNameEl) deviceNameEl.textContent = state.deviceName || "-";
   if (firmwareEl) firmwareEl.textContent = state.firmwareVersion || "-";
-  if (deviceInfoEl) deviceInfoEl.style.display = state.deviceName ? "grid" : "none";
-  if (firmwareInfoEl) firmwareInfoEl.style.display = state.firmwareVersion ? "grid" : "none";
+  if (deviceInfoEl)
+    deviceInfoEl.style.display = state.deviceName ? "grid" : "none";
+  if (firmwareInfoEl)
+    firmwareInfoEl.style.display = state.firmwareVersion ? "grid" : "none";
 }
 
 /**
@@ -189,7 +130,8 @@ function updatePatternInfoDisplay(state: DeviceStateType): void {
   const barLengthEl = document.getElementById("barLength");
 
   if (timeSigEl) timeSigEl.textContent = state.currentTimeSig || "-";
-  if (barLengthEl) barLengthEl.textContent = state.currentBarLength?.toString() ?? "-";
+  if (barLengthEl)
+    barLengthEl.textContent = state.currentBarLength?.toString() ?? "-";
 }
 
 /**
@@ -201,9 +143,10 @@ function updateTempoModeElement(state: DeviceStateType): void {
 
   const displayText = state.tempoMode === "global" ? "Global" : "Parts";
   tempoModeEl.textContent = displayText;
-  tempoModeEl.className = state.tempoMode === "global" 
-    ? "data-value mode-global" 
-    : "data-value mode-parts";
+  tempoModeEl.className =
+    state.tempoMode === "global"
+      ? "data-value mode-global"
+      : "data-value mode-parts";
 }
 
 /**
@@ -212,14 +155,14 @@ function updateTempoModeElement(state: DeviceStateType): void {
 function handleDeviceConnectionChange(state: DeviceStateType): void {
   const playBtn = document.getElementById("playPauseBtn") as HTMLButtonElement;
   const playbackBar = document.getElementById("playbackBar");
-  
+
   // Use same logic as tempoControl: device exists AND connectionComplete
   const isFullyConnected = state.device?.opened && state.connectionComplete;
-  
+
   if (playBtn) {
     playBtn.disabled = !isFullyConnected;
   }
-  
+
   // Enable/disable the playback bar based on connection state
   if (playbackBar) {
     if (isFullyConnected) {
@@ -228,7 +171,7 @@ function handleDeviceConnectionChange(state: DeviceStateType): void {
       playbackBar.classList.add("disabled");
     }
   }
-  
+
   // When device disconnects, reset tempo mode to "-"
   if (!state.device?.opened) {
     const tempoModeEl = document.getElementById("tempoModeDisplay");
@@ -246,8 +189,10 @@ export function initUISubscriptions(): void {
   // Subscribe to device store changes
   subscribeDevice((state, prevState) => {
     // Device info changed
-    if (state.deviceName !== prevState.deviceName || 
-        state.firmwareVersion !== prevState.firmwareVersion) {
+    if (
+      state.deviceName !== prevState.deviceName ||
+      state.firmwareVersion !== prevState.firmwareVersion
+    ) {
       updateDeviceInfoDisplay(state);
     }
 
@@ -257,8 +202,10 @@ export function initUISubscriptions(): void {
     }
 
     // Pattern info changed (time sig or bar length)
-    if (state.currentTimeSig !== prevState.currentTimeSig ||
-        state.currentBarLength !== prevState.currentBarLength) {
+    if (
+      state.currentTimeSig !== prevState.currentTimeSig ||
+      state.currentBarLength !== prevState.currentBarLength
+    ) {
       updatePatternInfoDisplay(state);
     }
 
@@ -268,8 +215,10 @@ export function initUISubscriptions(): void {
     }
 
     // Device connection changed OR connection initialization completed
-    if (state.device !== prevState.device || 
-        state.connectionComplete !== prevState.connectionComplete) {
+    if (
+      state.device !== prevState.device ||
+      state.connectionComplete !== prevState.connectionComplete
+    ) {
       handleDeviceConnectionChange(state);
       updateTempoModeElement(state);
     }
@@ -278,8 +227,10 @@ export function initUISubscriptions(): void {
   // Subscribe to MIDI store changes
   subscribeMidi((state, prevState) => {
     // MIDI connection or sync state changed
-    if (state.isConnected !== prevState.isConnected ||
-        state.isSyncing !== prevState.isSyncing) {
+    if (
+      state.isConnected !== prevState.isConnected ||
+      state.isSyncing !== prevState.isSyncing
+    ) {
       updateMIDIStatusUI();
     }
 

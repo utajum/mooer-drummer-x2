@@ -5,11 +5,9 @@ import { createStore } from "zustand/vanilla";
 import {
   NUM_BANKS,
   NUM_SLOTS,
-  createBpmPacket,
-  createStateRequestPacket,
   MIN_BPM,
   MAX_BPM,
-} from "../lib/config";
+} from "../lib/protocol/constants";
 
 export type DeviceState = "RUNNING" | "STOPPED" | null;
 
@@ -22,9 +20,9 @@ export interface SlotInfo {
   patternNum: number;
   genreName: string;
   timeSig: string;
-  barLength: number;  // 1, 2, 4, or 8 bars
-  tempo: number;      // Per-slot tempo (used in Parts mode)
-  isLoaded: boolean;  // Whether this slot's data has been loaded from device
+  barLength: number; // 1, 2, 4, or 8 bars
+  tempo: number; // Per-slot tempo (used in Parts mode)
+  isLoaded: boolean; // Whether this slot's data has been loaded from device
 }
 
 // Pattern metadata from Type 0x69 packet
@@ -85,7 +83,7 @@ export interface DeviceStoreState {
   // Slot enumeration state (for populating grid on connect)
   enumerationState: EnumerationState;
   enumerationProgress: number; // 0-77 (number of slots queried)
-  enumerationTotal: number;    // 77 total slots
+  enumerationTotal: number; // 77 total slots
 
   // UI selection state (for clicking on grid)
   selectedBank: number | null;
@@ -95,7 +93,6 @@ export interface DeviceStoreState {
   playingBank: number | null;
   playingSlot: number | null;
   playingProgress: number; // 0-100 percentage
-
 }
 
 export interface DeviceStoreActions {
@@ -130,10 +127,17 @@ export interface DeviceStoreActions {
   initializeSlotGrid: () => void;
   populateSlotGrid: (grid: SlotInfo[][]) => void;
   markSlotLoaded: (bank: number, slot: number) => void;
-  
+
   // Pattern metadata updates (from Type 0x69)
-  setPatternMetadata: (genreNum: number, patternNum: number, meta: Omit<PatternMetadata, 'genreNum' | 'patternNum'>) => void;
-  getPatternMetadata: (genreNum: number, patternNum: number) => PatternMetadata | undefined;
+  setPatternMetadata: (
+    genreNum: number,
+    patternNum: number,
+    meta: Omit<PatternMetadata, "genreNum" | "patternNum">
+  ) => void;
+  getPatternMetadata: (
+    genreNum: number,
+    patternNum: number
+  ) => PatternMetadata | undefined;
   clearPatternMetadata: () => void;
 
   // Slot enumeration
@@ -165,13 +169,13 @@ function createDefaultSlotGrid(): SlotInfo[][] {
       // Default all slots to "not loaded" state
       // Will be populated during slot enumeration
       bankSlots.push({
-        genreNum: -1,        // -1 indicates not loaded
-        patternNum: -1,      // -1 indicates not loaded
-        genreName: "",       // Empty until loaded
-        timeSig: "?/?",      // Unknown until loaded
-        barLength: 0,        // Unknown until loaded
-        tempo: 0,            // Unknown until loaded
-        isLoaded: false,     // Not yet queried from device
+        genreNum: -1, // -1 indicates not loaded
+        patternNum: -1, // -1 indicates not loaded
+        genreName: "", // Empty until loaded
+        timeSig: "?/?", // Unknown until loaded
+        barLength: 0, // Unknown until loaded
+        tempo: 0, // Unknown until loaded
+        isLoaded: false, // Not yet queried from device
       });
     }
     grid.push(bankSlots);
@@ -197,7 +201,7 @@ const initialState: DeviceStoreState = {
   currentBarLength: null,
   currentBank: null,
   currentSlot: null,
-  tempoMode: "global",  // Default to Global tempo mode
+  tempoMode: "global", // Default to Global tempo mode
   slotGrid: createDefaultSlotGrid(),
   patternMetadata: new Map(),
   enumerationState: "idle",
@@ -231,28 +235,8 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
     setBpm: (currentBpm) => set({ currentBpm, targetBpm: null }), // Clear targetBpm when device reports actual BPM
 
     setTargetBpm: (bpm) => {
-      void (async () => {
-        const state = get();
-        if (!state.device?.opened) return;
-
-        // Clamp BPM to valid range (40-260)
-        const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpm)));
-
-        set({ targetBpm: clampedBpm });
-
-        try {
-          // Send BPM change to device using 16-bit little-endian encoding
-          const packet = createBpmPacket(clampedBpm);
-          await state.device.sendReport(0, packet as BufferSource);
-
-          // Wait for device to process, then request state update so UI reflects actual device state
-          await new Promise((resolve) => setTimeout(resolve, 200));
-          const statePacket = createStateRequestPacket();
-          await state.device.sendReport(0, statePacket as BufferSource);
-        } catch (err) {
-          console.error("BPM send error:", err);
-        }
-      })();
+      const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpm)));
+      set({ targetBpm: clampedBpm });
     },
 
     setBeatPosition: (beatPosition) =>
@@ -341,10 +325,18 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
     populateSlotGrid: (grid) => {
       // Populate slot grid from device data (e.g., from Type 0x69 packet)
       // Validate grid dimensions
-      if (grid.length === NUM_BANKS && grid.every(bank => bank.length === NUM_SLOTS)) {
+      if (
+        grid.length === NUM_BANKS &&
+        grid.every((bank) => bank.length === NUM_SLOTS)
+      ) {
         set({ slotGrid: grid });
       } else {
-        console.warn('Invalid slot grid dimensions, expected', NUM_BANKS, 'x', NUM_SLOTS);
+        console.warn(
+          "Invalid slot grid dimensions, expected",
+          NUM_BANKS,
+          "x",
+          NUM_SLOTS
+        );
       }
     },
 
@@ -384,7 +376,8 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
     // Slot enumeration
     setEnumerationState: (enumerationState) => set({ enumerationState }),
 
-    setEnumerationProgress: (enumerationProgress) => set({ enumerationProgress }),
+    setEnumerationProgress: (enumerationProgress) =>
+      set({ enumerationProgress }),
 
     incrementEnumerationProgress: () => {
       const state = get();
@@ -405,11 +398,12 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     setPlayingProgress: (playingProgress) => set({ playingProgress }),
 
-    reset: () => set({ 
-      ...initialState, 
-      slotGrid: createDefaultSlotGrid(),
-      patternMetadata: new Map(),
-    }),
+    reset: () =>
+      set({
+        ...initialState,
+        slotGrid: createDefaultSlotGrid(),
+        patternMetadata: new Map(),
+      }),
   })
 );
 

@@ -1,9 +1,10 @@
 // MOOER DRUMMER X2 - Cyberpunk Tempo Control
 // Potentiometer knob with vertical drag, tap tempo, and +/- buttons
 
-import { deviceStore, getDeviceState } from "../stores/deviceStore";
-import { addOutput } from "./uiHelpers";
-import { MIN_BPM, MAX_BPM } from "./config";
+import { deviceStore, getDeviceState } from "../../stores/deviceStore";
+import { sendBpmChange } from "../device/deviceCommunication";
+import { addOutput } from "./log";
+import { MIN_BPM, MAX_BPM } from "../protocol/constants";
 
 // Drag sensitivity: pixels per BPM
 const PIXELS_PER_BPM = 2;
@@ -46,11 +47,11 @@ function clampBpm(bpm: number): number {
 }
 
 /**
- * Central function to change BPM - uses Zustand store action
+ * Central function to change BPM - sends to device via deviceCommunication
  */
 function changeBpm(bpm: number): void {
   const clampedBpm = clampBpm(bpm);
-  deviceStore.getState().setTargetBpm(clampedBpm);
+  sendBpmChange(clampedBpm);
 }
 
 /**

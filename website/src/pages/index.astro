@@ -166,45 +166,115 @@ import Layout from "../layouts/Layout.astro";
     <!-- Transport Control Panel - Song Grid -->
     <div class="panel transport-panel">
       <h2>Song Grid</h2>
-      
+
       <!-- Playback Bar - Consolidated transport controls -->
       <div class="playback-bar disabled" id="playbackBar">
         <!-- Play/Stop Button -->
-        <button id="playPauseBtn" class="btn-play" disabled>&#9654; PLAY</button>
-        
+        <button id="playPauseBtn" class="btn-play" disabled>&#9654; PLAY</button
+        >
+
         <!-- Tempo Control -->
         <div class="tempo-control" id="tempoControl">
           <div class="tempo-knob-container">
             <svg class="tempo-knob" id="tempoKnob" viewBox="0 0 100 100">
-              <circle class="knob-track" cx="50" cy="50" r="45" />
+              <circle class="knob-track" cx="50" cy="50" r="45"></circle>
               <g class="knob-ticks">
-                <line class="knob-tick major" x1="50" y1="8" x2="50" y2="14" transform="rotate(-135 50 50)" />
-                <line class="knob-tick major" x1="50" y1="8" x2="50" y2="14" transform="rotate(0 50 50)" />
-                <line class="knob-tick major" x1="50" y1="8" x2="50" y2="14" transform="rotate(135 50 50)" />
-                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-108 50 50)" />
-                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-81 50 50)" />
-                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-54 50 50)" />
-                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-27 50 50)" />
-                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(27 50 50)" />
-                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(54 50 50)" />
-                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(81 50 50)" />
-                <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(108 50 50)" />
+                <line
+                  class="knob-tick major"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="14"
+                  transform="rotate(-135 50 50)"></line>
+                <line
+                  class="knob-tick major"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="14"
+                  transform="rotate(0 50 50)"></line>
+                <line
+                  class="knob-tick major"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="14"
+                  transform="rotate(135 50 50)"></line>
+                <line
+                  class="knob-tick"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="12"
+                  transform="rotate(-108 50 50)"></line>
+                <line
+                  class="knob-tick"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="12"
+                  transform="rotate(-81 50 50)"></line>
+                <line
+                  class="knob-tick"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="12"
+                  transform="rotate(-54 50 50)"></line>
+                <line
+                  class="knob-tick"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="12"
+                  transform="rotate(-27 50 50)"></line>
+                <line
+                  class="knob-tick"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="12"
+                  transform="rotate(27 50 50)"></line>
+                <line
+                  class="knob-tick"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="12"
+                  transform="rotate(54 50 50)"></line>
+                <line
+                  class="knob-tick"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="12"
+                  transform="rotate(81 50 50)"></line>
+                <line
+                  class="knob-tick"
+                  x1="50"
+                  y1="8"
+                  x2="50"
+                  y2="12"
+                  transform="rotate(108 50 50)"></line>
               </g>
-              <circle class="knob-inner" cx="50" cy="50" r="35" />
+              <circle class="knob-inner" cx="50" cy="50" r="35"></circle>
               <g class="knob-indicator-group">
-                <line class="knob-indicator" x1="50" y1="50" x2="50" y2="22" />
+                <line class="knob-indicator" x1="50" y1="50" x2="50" y2="22"
+                ></line>
               </g>
-              <circle class="knob-center" cx="50" cy="50" r="4" />
+              <circle class="knob-center" cx="50" cy="50" r="4"></circle>
             </svg>
           </div>
           <div class="tempo-adjust">
-            <button class="btn-tempo-adjust" id="tempoDownBtn" disabled>-</button>
+            <button class="btn-tempo-adjust" id="tempoDownBtn" disabled
+              >-</button
+            >
             <div class="tempo-value" id="tempoDisplay">---</div>
             <button class="btn-tempo-adjust" id="tempoUpBtn" disabled>+</button>
           </div>
           <button class="btn-tap" id="tapTempoBtn" disabled>TAP</button>
         </div>
-        
+
         <!-- Beat Position & Progress -->
         <div class="beat-position-group">
           <div class="beat-display">
@@ -213,24 +283,25 @@ import Layout from "../layouts/Layout.astro";
             <span id="maxBeat" class="beat-max">-</span>
           </div>
           <div class="progress-container">
-            <div class="progress-bar-fill" id="progressBar" style="width: 0%;"></div>
+            <div class="progress-bar-fill" id="progressBar" style="width: 0%;">
+            </div>
             <span class="progress-percentage" id="progressPercent">0%</span>
           </div>
         </div>
-        
+
         <!-- Time Signature -->
         <div class="playback-info-group">
           <span class="playback-info-label">Time Sig</span>
           <span class="playback-info-value" id="timeSig">-</span>
         </div>
-        
+
         <!-- Bar Length -->
         <div class="playback-info-group">
           <span class="playback-info-label">Bars</span>
           <span class="playback-info-value" id="barLength">-</span>
         </div>
       </div>
-      
+
       <!-- Slot Control Bar - Genre Dropdown + Pattern Buttons -->
       <div class="slot-control-bar disabled" id="slotControlBar">
         <div class="control-group">
@@ -250,7 +321,7 @@ import Layout from "../layouts/Layout.astro";
             <option value="10">11. REGGAE</option>
           </select>
         </div>
-        
+
         <div class="pattern-toggle-wrapper">
           <div class="control-group pattern-group">
             <label class="control-label">PATTERN</label>
@@ -258,22 +329,26 @@ import Layout from "../layouts/Layout.astro";
               <!-- Pattern buttons (01-11) generated by JavaScript -->
             </div>
           </div>
-          <button id="tempoModeToggleBtn" class="btn-toggle-mode" disabled>Toggle</button>
+          <button id="tempoModeToggleBtn" class="btn-toggle-mode" disabled
+            >Toggle</button
+          >
         </div>
-        
+
         <div class="control-group tempo-mode-group">
           <label class="control-label">MODE</label>
           <span id="tempoModeDisplay" class="tempo-mode-value">-</span>
         </div>
-        
+
         <button id="slotSaveBtn" class="btn-save-slot" disabled>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-            <path d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/>
+            <path
+              d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"
+            ></path>
           </svg>
           <span>SAVE</span>
         </button>
       </div>
-      
+
       <div class="bank-grid-wrapper">
         <div class="bank-grid" id="bankGrid">
           <!-- Bank rows will be generated dynamically by JavaScript -->
@@ -290,168 +365,6 @@ import Layout from "../layouts/Layout.astro";
 </Layout>
 
 <script>
-  // Import all modules
-  import {
-    initUISubscriptions,
-    addOutput,
-    clearOutput,
-  } from "../lib/uiHelpers";
-  import { initMIDI, restoreMIDIDevice } from "../lib/midiCommunication";
-  import { onMIDIOutputChange, toggleMIDIConnect } from "../lib/midiSync";
-  import {
-    requestDeviceList,
-    scanForDevices,
-    disconnectDevice,
-  } from "../lib/deviceCommunication";
-  import {
-    initTransportPanel,
-    subscribeTransportPanel,
-    handlePlayButtonClick,
-  } from "../lib/transportControl";
-  import {
-    initTempoControl,
-    subscribeTempoControl,
-  } from "../lib/tempoControl";
-  import {
-    initTempoModeControl,
-    subscribeTempoModeControl,
-  } from "../lib/tempoModeControl";
-  import {
-    initSlotControl,
-    subscribeSlotControl,
-  } from "../lib/slotControl";
-
-  // PWA Install handling
-  let deferredPrompt: BeforeInstallPromptEvent | null = null;
-
-  interface BeforeInstallPromptEvent extends Event {
-    prompt(): Promise<void>;
-    userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-  }
-
-  window.addEventListener("beforeinstallprompt", (e) => {
-    e.preventDefault();
-    deferredPrompt = e as BeforeInstallPromptEvent;
-    const installBtn = document.getElementById("installBtn");
-    if (installBtn) {
-      installBtn.style.display = "block";
-    }
-  });
-
-   // Initialize everything when DOM is ready
-   document.addEventListener("DOMContentLoaded", async () => {
-     // Initialize UI subscriptions first
-     initUISubscriptions();
-
-     // Initialize transport panel
-     initTransportPanel();
-     subscribeTransportPanel();
-
-     // Initialize tempo control
-     initTempoControl();
-     subscribeTempoControl();
-
-     // Initialize tempo mode control
-     initTempoModeControl();
-     subscribeTempoModeControl();
-
-     // Initialize slot control (genre/pattern selector)
-     initSlotControl();
-     subscribeSlotControl();
-
-    // Bind button click handlers
-    const connectBtn = document.getElementById("connectBtn");
-    const scanBtn = document.getElementById("scanBtn");
-    const disconnectBtn = document.getElementById("disconnectBtn");
-    const midiConnectBtn = document.getElementById("midiConnectBtn");
-    const midiOutputSelect = document.getElementById("midiOutputSelect");
-    const clearLogBtn = document.getElementById("clearLogBtn");
-    const installBtn = document.getElementById("installBtn");
-    const playPauseBtn = document.getElementById("playPauseBtn");
-
-    if (connectBtn) {
-      connectBtn.addEventListener("click", () => requestDeviceList());
-    }
-
-    if (scanBtn) {
-      scanBtn.addEventListener("click", () => scanForDevices());
-    }
-
-    if (disconnectBtn) {
-      disconnectBtn.addEventListener("click", () => disconnectDevice());
-    }
-
-    if (midiConnectBtn) {
-      midiConnectBtn.addEventListener("click", () => toggleMIDIConnect());
-    }
-
-    if (midiOutputSelect) {
-      midiOutputSelect.addEventListener("change", onMIDIOutputChange);
-    }
-
-    if (clearLogBtn) {
-      clearLogBtn.addEventListener("click", () => clearOutput());
-    }
-
-    if (playPauseBtn) {
-      playPauseBtn.addEventListener("click", () => handlePlayButtonClick());
-    }
-
-    if (installBtn) {
-      installBtn.addEventListener("click", async () => {
-        if (deferredPrompt) {
-          deferredPrompt.prompt();
-          const { outcome } = await deferredPrompt.userChoice;
-          console.log("Install prompt outcome:", outcome);
-          deferredPrompt = null;
-          installBtn.style.display = "none";
-        }
-      });
-    }
-
-    // Check WebHID support
-    if (!navigator.hid) {
-      addOutput("WebHID not supported in this browser", "ERROR");
-      if (connectBtn) (connectBtn as HTMLButtonElement).disabled = true;
-      if (scanBtn) (scanBtn as HTMLButtonElement).disabled = true;
-    } else {
-      addOutput('WebHID ready. Click "Connect" to begin.', "INFO");
-    }
-
-    // Check Web MIDI support
-    if (!navigator.requestMIDIAccess) {
-      addOutput("Web MIDI not supported in this browser", "ERROR");
-      if (midiOutputSelect)
-        (midiOutputSelect as HTMLSelectElement).disabled = true;
-    } else {
-      // Initialize MIDI
-      const midiReady = await initMIDI();
-      if (midiReady) {
-        addOutput("Web MIDI ready. Select a MIDI output device.", "INFO");
-
-        // Try to restore previously selected MIDI device
-        restoreMIDIDevice();
-      }
-    }
-  });
-
-  // Handle PWA installed event
-  window.addEventListener("appinstalled", () => {
-    console.log("PWA was installed");
-    deferredPrompt = null;
-    const installBtn = document.getElementById("installBtn");
-    if (installBtn) {
-      installBtn.style.display = "none";
-    }
-  });
-
-  // Pause animations when tab is hidden for performance
-  // This prevents CPU/GPU usage when user switches to another tab
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      document.body.classList.add("animations-paused");
-    } else {
-      document.body.classList.remove("animations-paused");
-    }
-  });
+  import { initApp } from "../lib/init";
+  document.addEventListener("DOMContentLoaded", () => initApp());
 </script>

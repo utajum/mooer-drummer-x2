@@ -1,14 +1,11 @@
 // MOOER DRUMMER X2 - Web MIDI API Communication
 // Handles MIDI device connection and message sending
 
-import { midiStore, getMidiState } from "../stores/midiStore";
-import { addOutput, updateMIDIStatusUI } from "./uiHelpers";
-import {
-  MIDI_CLOCK,
-  MIDI_START,
-  MIDI_STOP,
-} from "./config";
-import { stopMIDIClock } from "./midiSync";
+import { midiStore, getMidiState } from "../../stores/midiStore";
+import { addOutput } from "../ui/log";
+import { updateMIDIStatusUI } from "../ui/statusDisplay";
+import { MIDI_CLOCK, MIDI_START, MIDI_STOP } from "../protocol/constants";
+import { stopMIDIClock } from "./midiClock";
 
 /**
  * Initialize Web MIDI API

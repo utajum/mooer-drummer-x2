@@ -1,21 +1,18 @@
 // MOOER DRUMMER X2 - MIDI Clock Sync
 // Uses Bresenham's line algorithm for drift-free MIDI clock timing
 
-import { midiStore, getMidiState } from "../stores/midiStore";
-import { getDeviceState } from "../stores/deviceStore";
-import { PPQ, MIDI_SONG_POSITION } from "./config";
+import { midiStore, getMidiState } from "../../stores/midiStore";
+import { getDeviceState } from "../../stores/deviceStore";
+import { PPQ, MIDI_SONG_POSITION } from "../protocol/constants";
 import {
   sendMIDIClock,
   sendMIDIMessage,
   sendMIDIStart,
   sendMIDIStop,
   selectMIDIOutput,
-} from "./midiCommunication";
-import {
-  addOutput,
-  updateMIDIStatusUI,
-  updateMIDIBpmDisplay,
-} from "./uiHelpers";
+} from "./midiConnection";
+import { addOutput } from "../ui/log";
+import { updateMIDIStatusUI, updateMIDIBpmDisplay } from "../ui/statusDisplay";
 
 // Clock timing state
 let clockTimer: number | null = null;
@@ -88,7 +85,10 @@ export function startMIDIClock(bpm: number): void {
   const timerInterval = 2;
 
   // Start the timer
-  clockTimer = globalThis.setInterval(clockTick, timerInterval) as unknown as number;
+  clockTimer = globalThis.setInterval(
+    clockTick,
+    timerInterval
+  ) as unknown as number;
 
   // Send first tick immediately
   clockTick();
