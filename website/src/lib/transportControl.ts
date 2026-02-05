@@ -92,25 +92,26 @@ function createSlotElement(bankIdx: number, slotIdx: number, info: SlotInfo): HT
   playIcon.innerHTML = "&#9208;"; // Pause symbol (will show when playing)
   slot.appendChild(playIcon);
 
-  // Slot info (pattern name and time sig)
-  const slotInfo = document.createElement("div");
-  slotInfo.className = "slot-info";
-  slotInfo.id = `slot-info-${bankIdx}-${slotIdx}`;
-
+  // Pattern name - top center
   const patternName = document.createElement("div");
   patternName.className = "slot-pattern";
   patternName.id = `slot-pattern-${bankIdx}-${slotIdx}`;
-  // Format: GENRE_XX (like ROCK_02)
   patternName.textContent = formatPatternName(info.genreName, info.patternNum);
+  slot.appendChild(patternName);
   
+  // Time signature - bottom left
   const timeSig = document.createElement("div");
   timeSig.className = "slot-timesig";
   timeSig.id = `slot-timesig-${bankIdx}-${slotIdx}`;
   timeSig.textContent = info.timeSig;
-
-  slotInfo.appendChild(patternName);
-  slotInfo.appendChild(timeSig);
-  slot.appendChild(slotInfo);
+  slot.appendChild(timeSig);
+  
+  // Bar length - bottom right in box
+  const barLength = document.createElement("div");
+  barLength.className = "slot-barlength";
+  barLength.id = `slot-barlength-${bankIdx}-${slotIdx}`;
+  barLength.textContent = formatBarLength(info.barLength);
+  slot.appendChild(barLength);
 
   // Click handler
   slot.addEventListener("click", handleSlotClick);
@@ -125,6 +126,15 @@ function formatPatternName(genreName: string, patternNum: number): string {
   const shortName = genreName.toUpperCase().substring(0, 6);
   const patternStr = String(patternNum + 1).padStart(2, "0");
   return `${shortName}_${patternStr}`;
+}
+
+/**
+ * Format bar length like "4 Bars" for 4 bars
+ */
+function formatBarLength(barLength: number): string {
+  if (barLength <= 0) return "? Bars";
+  if (barLength === 1) return "1 Bar";
+  return `${barLength} Bars`;
 }
 
 /**
@@ -260,12 +270,16 @@ export function updateSlotProgress(bankIdx: number, slotIdx: number, progress: n
 export function updateSlotInfo(bankIdx: number, slotIdx: number, info: SlotInfo): void {
   const patternEl = document.getElementById(`slot-pattern-${bankIdx}-${slotIdx}`);
   const timeSigEl = document.getElementById(`slot-timesig-${bankIdx}-${slotIdx}`);
+  const barLengthEl = document.getElementById(`slot-barlength-${bankIdx}-${slotIdx}`);
   
   if (patternEl) {
     patternEl.textContent = formatPatternName(info.genreName, info.patternNum);
   }
   if (timeSigEl) {
     timeSigEl.textContent = info.timeSig;
+  }
+  if (barLengthEl) {
+    barLengthEl.textContent = formatBarLength(info.barLength);
   }
 }
 

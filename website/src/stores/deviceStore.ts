@@ -5,8 +5,6 @@ import { createStore } from "zustand/vanilla";
 import {
   NUM_BANKS,
   NUM_SLOTS,
-  GENRES,
-  TIME_SIGNATURES,
   createBpmPacket,
   createStateRequestPacket,
   MIN_BPM,
