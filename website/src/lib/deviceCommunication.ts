@@ -241,6 +241,9 @@ export async function sendBankSlotChange(
     return;
   }
 
+  // Mark user action for debouncing STATUS packet updates
+  deviceStore.getState().markUserAction();
+
   const packet = createBankSlotPacket(bank, slot);
   try {
     await state.device.sendReport(0, packet as BufferSource);
@@ -272,6 +275,9 @@ export async function sendPatternChange(
     addOutput("Device not connected", "ERROR");
     return;
   }
+
+  // Mark user action for debouncing STATUS packet updates
+  deviceStore.getState().markUserAction();
 
   const packet = createSettingsPacket(CMD_MODE_PATTERN, [genre, pattern]);
   try {

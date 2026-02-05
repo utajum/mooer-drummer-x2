@@ -291,19 +291,23 @@ function handleStatusPacket(packet: Uint8Array): void {
     deviceStore.getState().setBarLength(BAR_LENGTHS[barCode]);
   }
   
-  // NOTE (v1.5): Real-time bank slot parsing from STATUS packets DISABLED
-  // This feature was causing race conditions with user interactions:
-  // - User changes genre/pattern → sends command → STATUS packet arrives with OLD data
-  // - Old data overwrites user's change before device responds
-  // The slot grid is still populated correctly via Type 0x69 enumeration on connect.
-  // TODO: Re-enable with proper debouncing/cooldown after user actions
+  // Real-time bank slot parsing from STATUS packets (v1.5 - re-enabled with debounce)
   // 
-  // if (state.connectionComplete && state.currentBank !== null) {
-  //   const bankSlots = parseCurrentBankSlots(packet);
-  //   if (bankSlots) {
-  //     deviceStore.getState().updateCurrentBankSlots(state.currentBank, bankSlots);
-  //   }
-  // }
+  // This feature parses all 7 slot configs from bytes 9-63 of STATUS packets,
+  // enabling real-time UI updates when the MOOER Studio app changes settings.
+  //
+  // DEBOUNCE: We skip parsing for 500ms after any user-initiated action to prevent
+  // race conditions where stale STATUS packets overwrite user changes.
+  const COOLDOWN_MS = 500;
+  const timeSinceUserAction = deviceStore.getState().getTimeSinceUserAction();
+  const isStable = timeSinceUserAction > COOLDOWN_MS;
+  
+  if (state.connectionComplete && state.currentBank !== null && isStable) {
+    const bankSlots = parseCurrentBankSlots(packet);
+    if (bankSlots) {
+      deviceStore.getState().updateCurrentBankSlots(state.currentBank, bankSlots);
+    }
+  }
 }
 
 /**

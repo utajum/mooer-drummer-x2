@@ -95,6 +95,10 @@ export interface DeviceStoreState {
   playingBank: number | null;
   playingSlot: number | null;
   playingProgress: number; // 0-100 percentage
+
+  // Timestamp of last user-initiated action (for debouncing STATUS packet updates)
+  // Used to prevent stale STATUS packets from overwriting user changes
+  lastUserActionTime: number;
 }
 
 export interface DeviceStoreActions {
@@ -151,6 +155,10 @@ export interface DeviceStoreActions {
   // Playing state
   setPlayingBankSlot: (bank: number | null, slot: number | null) => void;
   setPlayingProgress: (progress: number) => void;
+
+  // User action tracking (for debouncing)
+  markUserAction: () => void;
+  getTimeSinceUserAction: () => number;
 
   // Reset
   reset: () => void;
@@ -209,6 +217,7 @@ const initialState: DeviceStoreState = {
   playingBank: null,
   playingSlot: null,
   playingProgress: 0,
+  lastUserActionTime: 0,  // Timestamp of last user-initiated action
 };
 
 export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
@@ -238,8 +247,8 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       // Clamp BPM to valid range (40-260)
       const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpm)));
 
-      // Update target immediately for UI responsiveness
-      set({ targetBpm: clampedBpm });
+      // Mark user action for debouncing STATUS packet updates
+      set({ targetBpm: clampedBpm, lastUserActionTime: Date.now() });
 
       try {
         // Send BPM change to device using 16-bit little-endian encoding
@@ -424,7 +433,8 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     setTempoMode: (tempoMode) => {
       set({ tempoMode });
-      // TODO: Send tempo mode change packet to device when we decode the full packet structure
+      // Note: Tempo mode commands are sent via tempoModeControl.ts sendTempoModeCommand()
+      // This setter is for UI state - the actual device command is handled separately
     },
 
     setSelectedBankSlot: (selectedBank, selectedSlot) =>
@@ -435,10 +445,20 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     setPlayingProgress: (playingProgress) => set({ playingProgress }),
 
+    // Mark that a user action just occurred (for debouncing STATUS packet updates)
+    markUserAction: () => set({ lastUserActionTime: Date.now() }),
+
+    // Get milliseconds since last user action
+    getTimeSinceUserAction: () => {
+      const state = get();
+      return Date.now() - state.lastUserActionTime;
+    },
+
     reset: () => set({ 
       ...initialState, 
       slotGrid: createDefaultSlotGrid(),
       patternMetadata: new Map(),
+      lastUserActionTime: 0,
     }),
   })
 );

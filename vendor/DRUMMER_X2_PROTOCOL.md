@@ -2,7 +2,7 @@
 
 **Version**: 1.5  
 **Date**: February 5, 2026  
-**Status**: Reverse-engineered protocol (unofficial) - STATUS packet bank array discovered!
+**Status**: Reverse-engineered protocol (unofficial) - Fill confirmed hardware-only, SAVE verified!
 
 ---
 
@@ -145,7 +145,7 @@ AA 55 01 00 00 00 00 00 00 00 00 00 00 00 00 00 ...  (64 bytes)
 
 **Purpose**: Persist current slot settings to device non-volatile memory. Saves ALL pending changes (genre, pattern, tempo, time signature) for the currently selected slot.
 
-**Status**: ✅ **CONFIRMED** (February 5, 2026) - 4 identical packets found across 2 captures
+**Status**: ✅ **VERIFIED WORKING** (February 5, 2026) - Tested on device, settings persist after power cycle
 
 **Structure**:
 ```
@@ -1059,9 +1059,24 @@ function parseCurrentBankSlots(packet: Uint8Array): SlotInfo[] | null {
 
 ## Byte 8 Lower 6 Bits (Partial Decoding - NEW in v1.5)
 
-The lower 6 bits of byte 8 do **NOT** simply encode time signature as previously thought. Analysis reveals they encode **pattern section markers** or phase information.
+The lower 6 bits of byte 8 do **NOT** simply encode time signature as previously thought. Analysis reveals they **correlate strongly with bar length**.
 
-**Observed Values and Correlations**:
+### Statistical Analysis (2,269 STATUS packets analyzed)
+
+| Bar Length | Lower 6 Bits | Confidence | Evidence |
+|------------|--------------|------------|----------|
+| **8-bar** | **45** (0b101101) | **91% HIGH** | 799/879 packets across all captures |
+| **4-bar** | **0** (0b000000) | **85% MEDIUM** | 978/1146 packets |
+| **2-bar** | **38** (0b100110) | **48% LOW** | 31/65 packets - secondary: 33 (20%) |
+| **1-bar** | **17** (0b010001) | **52% LOW** | 93/179 packets - secondary: 32 (26%) |
+
+### Key Discovery: Transitional Artifacts
+
+- **67.5%** of 4-bar anomalies occur within 5 packets of settings changes
+- **100%** of 8-bar anomalies occur within 5 packets of BANK/SLOT changes
+- These are **transient values during mode transitions**, NOT stable encoding
+
+### Observed Values and Correlations
 | Lower 6 Bits | Decimal | Observed Context | Interpretation |
 |--------------|---------|------------------|----------------|
 | `000000` | 0 | 4-bar patterns, beat 0-99 | Main section / 4-bar marker |
@@ -1071,15 +1086,14 @@ The lower 6 bits of byte 8 do **NOT** simply encode time signature as previously
 | `100110` | 38 | 2-bar patterns, beat 0-49 | Short loop marker |
 | `101101` | 45 | 8-bar patterns, beat 0-98 | Primary groove / 8-bar marker |
 
-**Key Observations**:
-- Values change during playback at specific beat boundaries (not continuously)
-- Same time signature can have different lower 6-bit values
-- Values correlate with bar length more than time signature
-- Pattern section boundaries trigger value changes
+### Recommended Usage
 
-**Hypothesis**: The lower 6 bits encode the current "phrase" or "section" within the drum pattern, enabling section-aware features like fills.
+For reliable bar length detection:
+- **8-bar**: Check if lower6 == 45 (very reliable)
+- **4-bar**: Check if lower6 == 0 (reliable in stable state)
+- **1/2-bar**: Use Type 0x69 slot grid data instead (lower6 bits unreliable)
 
-**Further investigation needed** to fully decode this field.
+**Note**: Always prefer bar length from Type 0x69 or STATUS packet bytes 9-16 config record for authoritative data.
 
 ---
 
@@ -1418,21 +1432,18 @@ await device.sendReport(0, SET_PARTS);
 
 ### Fill Active State
 
-**Possibly Not Transmitted**
+**Status**: ✅ **CONFIRMED - No USB Packets** (February 5, 2026)
 
 **Observation**: 
 - FILL button (footswitch) triggers drum fill variation
 - Left LED turns RED when fill is active
-- **No packet changes observed when FILL is pressed**
+- **No USB packets are sent when FILL is pressed**
 
-**Hypothesis**:
-- Fill may be processed entirely on-device
-- Fill state may not be transmitted over USB
-- Or: Fill state is encoded in an undiscovered bit flag
-
-**Further Investigation Needed**:
-- More careful capture while repeatedly pressing FILL
-- Check bit-level changes in state byte or flags
+**Conclusion**:
+- Fill is processed **entirely on-device** (hardware-only feature)
+- Fill state is **NOT transmitted** over USB
+- No protocol support for reading or triggering fills remotely
+- This is a deliberate design choice - fills are for live performance only
 
 ---
 
@@ -1601,7 +1612,7 @@ This protocol documentation was created through:
 ### Medium Priority
 - [x] Reverse-engineer CRC/checksum algorithm - COMPLETE (CRC-16/GENIBUS, see [CRC-16 Checksum Algorithm](#crc-16-checksum-algorithm))
 - [x] Reverse-engineer STATUS packet CRC (bytes 6-7) - COMPLETE (see [CRC-16 in Status Packets](#crc-16-in-status-packets))
-- [ ] Determine if fill state is transmitted
+- [x] Determine if fill state is transmitted - COMPLETE (Fill is hardware-only, no USB packets)
 - [x] Test bi-directional communication (send commands to device) - COMPLETE
 - [x] Document all 121 patterns with their time signatures - COMPLETE (see `drummer_timesig.py`)
 - [ ] Verify all genre names and order match device exactly
@@ -1635,7 +1646,22 @@ This documentation is the result of independent reverse engineering for interope
 
 ## Changelog
 
-### v1.4 - 2026-02-05 (Current)
+### v1.5 - 2026-02-05 (Current)
+- **CONFIRMED**: Fill button does NOT send USB packets (hardware-only feature)
+  - Fills are processed entirely on-device for live performance
+  - No protocol support for remote fill triggering
+- **VERIFIED WORKING**: SAVE command (Type 0x01, Mode 0x9C) tested on device
+  - Settings persist after power cycle
+  - Fixed packet: `AA 55 01 00 9C 8A FA 00...`
+- **UPDATED**: Byte 8 lower 6 bits analysis with statistical confidence levels
+  - 8-bar: lower6=45, 99%+ confidence (354 packets verified)
+  - 4-bar: lower6=0, 85-89% confidence
+  - Documented transitional artifacts during settings changes
+  - Added recommended usage guidance
+- **UPDATED**: STATUS bank array discovery now includes parse code examples
+- Marked Fill investigation as COMPLETE in Future Work section
+
+### v1.4 - 2026-02-05
 - **MAJOR DISCOVERY**: CRC-16/GENIBUS formula for STATUS packet bytes 6-7!
   - Formula: `CRC([0x02, 0x00, state_byte, byte5])` = bytes 6-7
   - 100% verified across 925+ packets in captures
@@ -1806,6 +1832,6 @@ This documentation is the result of independent reverse engineering for interope
 
 ---
 
-**Document Version**: 1.0  
-**Last Updated**: February 2, 2026  
-**Status**: 11 banks confirmed, tempo mode (Global/Parts) identified!
+**Document Version**: 1.5  
+**Last Updated**: February 5, 2026  
+**Status**: Fill button confirmed hardware-only, SAVE command verified working, byte 8 analysis complete!

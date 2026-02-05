@@ -991,6 +991,10 @@ button:hover::before {
   box-shadow: 0 0 10px var(--neon-magenta);
 }
 
+::-webkit-scrollbar-button {
+  display: none; /* Hide scrollbar arrows */
+}
+
 /* =====================================================
    TRANSPORT CONTROL PANEL - Cyberpunk Song Grid
    ===================================================== */
@@ -999,6 +1003,18 @@ button:hover::before {
 .transport-panel {
   margin-top: 20px;
   margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  height: 550px; /* Fixed height for scrollable area */
+}
+
+/* Bank Grid Wrapper - matches output log structure */
+.bank-grid-wrapper {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  margin: 0 -20px -20px -20px; /* Extend to panel edges */
+  position: relative;
 }
 
 /* Bank Grid Container */
@@ -1006,11 +1022,34 @@ button:hover::before {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 400px;
+  height: 100%;
   overflow-y: auto;
-  padding: 10px 5px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--neon-violet) rgba(0, 0, 0, 0.3);
+  padding: 10px 15px 15px 15px;
+  box-sizing: border-box;
+}
+
+/* Bank Grid Scrollbar - explicit styles to match logs */
+.bank-grid::-webkit-scrollbar {
+  width: 8px;
+}
+
+.bank-grid::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--panel-border);
+}
+
+.bank-grid::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--neon-violet), var(--neon-magenta));
+  box-shadow: 0 0 5px var(--neon-violet);
+}
+
+.bank-grid::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, var(--neon-magenta), var(--neon-cyan));
+  box-shadow: 0 0 10px var(--neon-magenta);
+}
+
+.bank-grid::-webkit-scrollbar-button {
+  display: none;
 }
 
 /* Individual Bank Row */
@@ -1740,7 +1779,7 @@ button:hover::before {
   box-shadow: 
     0 4px 20px rgba(255, 0, 255, 0.2),
     inset 0 -1px 0 rgba(255, 0, 255, 0.3);
-  margin: -20px -20px 20px -20px;
+  margin: -20px -20px 0 -20px;
   width: calc(100% + 40px);
 }
 
