@@ -128,6 +128,9 @@ export interface DeviceStoreActions {
   initializeSlotGrid: () => void;
   populateSlotGrid: (grid: SlotInfo[][]) => void;
   markSlotLoaded: (bank: number, slot: number) => void;
+  
+  // Real-time bank slot updates (from STATUS packets)
+  updateCurrentBankSlots: (bankIdx: number, slots: SlotInfo[]) => void;
 
   // Pattern metadata updates (from Type 0x69)
   setPatternMetadata: (genreNum: number, patternNum: number, meta: Omit<PatternMetadata, 'genreNum' | 'patternNum'>) => void;
@@ -351,6 +354,37 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
         const newGrid = [...state.slotGrid];
         newGrid[bank] = [...newGrid[bank]];
         newGrid[bank][slot] = { ...newGrid[bank][slot], isLoaded: true };
+        set({ slotGrid: newGrid });
+      }
+    },
+    
+    // Real-time update of current bank's 7 slots from STATUS packet
+    // Called every STATUS packet (~10-20 Hz) when connection is complete
+    updateCurrentBankSlots: (bankIdx, slots) => {
+      const state = get();
+      if (bankIdx < 0 || bankIdx >= NUM_BANKS || slots.length !== NUM_SLOTS) {
+        return;
+      }
+      
+      // Only update if data actually changed (avoid unnecessary re-renders)
+      const currentBank = state.slotGrid[bankIdx];
+      let hasChanges = false;
+      
+      for (let i = 0; i < NUM_SLOTS; i++) {
+        const curr = currentBank[i];
+        const next = slots[i];
+        if (curr.genreNum !== next.genreNum ||
+            curr.patternNum !== next.patternNum ||
+            curr.tempo !== next.tempo ||
+            curr.barLength !== next.barLength) {
+          hasChanges = true;
+          break;
+        }
+      }
+      
+      if (hasChanges) {
+        const newGrid = [...state.slotGrid];
+        newGrid[bankIdx] = slots;
         set({ slotGrid: newGrid });
       }
     },

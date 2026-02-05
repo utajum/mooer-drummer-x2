@@ -29,6 +29,14 @@ let slotGridDataBuffer: number[] = [];
 // Flag to track if we've parsed the slot grid from Type 0x69
 let slotGridParsed = false;
 
+// Bar code to bar length mapping (used by multiple parsers)
+const BAR_CODE_MAP: Record<number, number> = {
+  0x01: 2,
+  0x02: 1,
+  0x04: 4,
+  0x08: 8,
+};
+
 /**
  * Handle incoming HID input report
  */
@@ -109,6 +117,68 @@ function handleDeviceInfo(packet: Uint8Array): void {
 const STATE_TEMPO_MODE_STATUS = 0x9a;
 
 /**
+ * Parse the 7 slot records from a STATUS packet (bytes 9-63)
+ * 
+ * NEW DISCOVERY (v1.5): STATUS packets contain ALL 7 slot configs for the current bank!
+ * This enables real-time bank display updates without querying.
+ * 
+ * Slot record format (8 bytes, slot 7 is truncated to 7 bytes):
+ * [genre, pattern, ts_num, ts_den, tempo, reserved(0x00), bar_code, reserved(0x00)]
+ * 
+ * NOTE: This format differs from Type 0x69!
+ * - STATUS: [genre, pattern, ts_num, ts_den, tempo, 0, bar_code, 0]
+ * - Type 0x69: [0, bar_code, 0, genre, pattern, ts_num, ts_den, tempo]
+ * 
+ * @returns Array of 7 SlotInfo objects, or null if data is invalid
+ */
+function parseCurrentBankSlots(packet: Uint8Array): import("../stores/deviceStore").SlotInfo[] | null {
+  if (packet.length < 64) return null;
+  
+  const slots: import("../stores/deviceStore").SlotInfo[] = [];
+  const offsets = [9, 17, 25, 33, 41, 49, 57];
+  
+  for (let i = 0; i < offsets.length; i++) {
+    const off = offsets[i];
+    // Slot 7 (index 6) only has 7 bytes available (bytes 57-63)
+    const recLen = (i === 6) ? 7 : 8;
+    
+    if (off + recLen > packet.length) break;
+    
+    const genreNum = packet[off];
+    const patternNum = packet[off + 1];
+    const tsNum = packet[off + 2];
+    const tsDen = packet[off + 3];
+    const tempo = packet[off + 4];
+    // Byte 5 is reserved (always 0x00)
+    const barCode = packet[off + 6];
+    // Byte 7 is reserved (always 0x00) - not present for slot 7
+    
+    // Validate: genre 0-10, pattern 0-10, valid tempo range
+    if (genreNum > 10 || patternNum > 10 || tempo < 10 || tempo > 260) {
+      // Invalid data - likely a packet type that doesn't contain slot data
+      return null;
+    }
+    
+    const barLength = BAR_CODE_MAP[barCode] ?? 4;
+    const genreName = GENRES[genreNum] || `Genre ${genreNum}`;
+    const timeSig = `${tsNum}/${tsDen}`;
+    
+    slots.push({
+      genreNum,
+      patternNum,
+      genreName,
+      timeSig,
+      barLength,
+      tempo,
+      isLoaded: true,
+    });
+  }
+  
+  // Must have all 7 slots for valid data
+  return slots.length === 7 ? slots : null;
+}
+
+/**
  * Handle Type 0x02: Status packet
  * Contains running state, beat position, time signature, bar length
  * Also handles Mode 0x9A for tempo mode status
@@ -145,8 +215,8 @@ function handleStatusPacket(packet: Uint8Array): void {
       const displayText = newMode === "global" ? "Global" : "Parts";
       tempoModeEl.textContent = displayText;
       tempoModeEl.className = newMode === "global" 
-        ? "data-value mode-global" 
-        : "data-value mode-parts";
+        ? "tempo-mode-value mode-global" 
+        : "tempo-mode-value mode-parts";
     }
     
     return; // This is a separate packet type, don't continue with state parsing
@@ -220,6 +290,20 @@ function handleStatusPacket(packet: Uint8Array): void {
     const barCode = (timeSigByte >> 6) & 0x03;
     deviceStore.getState().setBarLength(BAR_LENGTHS[barCode]);
   }
+  
+  // NOTE (v1.5): Real-time bank slot parsing from STATUS packets DISABLED
+  // This feature was causing race conditions with user interactions:
+  // - User changes genre/pattern → sends command → STATUS packet arrives with OLD data
+  // - Old data overwrites user's change before device responds
+  // The slot grid is still populated correctly via Type 0x69 enumeration on connect.
+  // TODO: Re-enable with proper debouncing/cooldown after user actions
+  // 
+  // if (state.connectionComplete && state.currentBank !== null) {
+  //   const bankSlots = parseCurrentBankSlots(packet);
+  //   if (bankSlots) {
+  //     deviceStore.getState().updateCurrentBankSlots(state.currentBank, bankSlots);
+  //   }
+  // }
 }
 
 /**

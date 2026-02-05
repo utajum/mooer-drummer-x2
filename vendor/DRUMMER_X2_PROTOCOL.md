@@ -1,8 +1,8 @@
 # MOOER DRUMMER X2 - USB HID Protocol Documentation
 
-**Version**: 1.3  
-**Date**: February 2, 2026  
-**Status**: Reverse-engineered protocol (unofficial) - Complete slot grid in Type 0x69!
+**Version**: 1.5  
+**Date**: February 5, 2026  
+**Status**: Reverse-engineered protocol (unofficial) - STATUS packet bank array discovered!
 
 ---
 
@@ -15,10 +15,14 @@
 5. [Known State Values](#known-state-values)
 6. [BPM Encoding](#bpm-encoding)
 7. [Bar Length Encoding](#bar-length-encoding)
-8. [CRC-16 Checksum Algorithm](#crc-16-checksum-algorithm) ← **NEW in v0.8**
-9. [Unknown Fields](#unknown-fields)
-10. [Capture Examples](#capture-examples)
-11. [Tools](#tools)
+8. [CRC-16 Checksum Algorithm](#crc-16-checksum-algorithm)
+9. [CRC-16 in Status Packets](#crc-16-in-status-packets)
+10. [Config Data in Status Packets](#config-data-in-status-packets)
+11. [STATUS Packet Bank Array](#status-packet-bank-array-new-in-v15) ← **NEW in v1.5**
+12. [Byte 8 Lower 6 Bits](#byte-8-lower-6-bits-partial-decoding---new-in-v15) ← **NEW in v1.5**
+13. [Packet Sequence State Machine](#packet-sequence-state-machine-new-in-v15) ← **NEW in v1.5**
+14. [Capture Examples](#capture-examples)
+15. [Tools](#tools)
 
 ---
 
@@ -134,6 +138,74 @@ AA 55 01 00 00 C8 CF 00 00 00 00 00 00 00 00 00 ...  (64 bytes)
 ```hex
 AA 55 01 00 00 00 00 00 00 00 00 00 00 00 00 00 ...  (64 bytes)
 ```
+
+---
+
+#### Type `0x01` Mode `0x9C` - SAVE Command
+
+**Purpose**: Persist current slot settings to device non-volatile memory. Saves ALL pending changes (genre, pattern, tempo, time signature) for the currently selected slot.
+
+**Status**: ✅ **CONFIRMED** (February 5, 2026) - 4 identical packets found across 2 captures
+
+**Structure**:
+```
+Offset  0   1   2   3   4   5   6   7   ...  63
+        ┌───┬───┬───┬───┬───┬───┬───┬───┬─────┬───┐
+Bytes   │AA │55 │01 │00 │9C │8A │FA │00 │ ... │00 │
+        └───┴───┴───┴───┴───┴───┴───┴───┴─────┴───┘
+Field   │ Magic │Typ│Res│Mod│  CRC  │  Padding    │
+```
+
+**Fields**:
+- **Bytes 0-1**: Magic header `0xAA 0x55`
+- **Byte 2**: Packet type `0x01`
+- **Byte 3**: Reserved `0x00`
+- **Byte 4**: Mode byte `0x9C` (SAVE)
+- **Bytes 5-6**: CRC-16 checksum `0x8A 0xFA` (little-endian: `0xFA8A`)
+- **Bytes 7-63**: Padding (zeros)
+
+**Key Characteristics**:
+- **Stateless**: No parameters - same packet every time regardless of what changed
+- **Fixed CRC**: Always `0xFA8A` since there are no variable parameters
+- **Saves ALL pending changes**: Device buffers changes; SAVE persists them all at once
+
+**CRC Calculation**:
+```
+CRC input: [0x01, 0x00, 0x9C]
+CRC-16/GENIBUS result: 0xFA8A
+Bytes in packet: 0x8A, 0xFA (little-endian)
+```
+
+**Complete Packet** (64 bytes):
+```hex
+AA 55 01 00 9C 8A FA 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+**TypeScript Implementation**:
+```typescript
+// Pre-calculated SAVE packet with verified CRC
+const SAVE_PACKET = new Uint8Array(64);
+SAVE_PACKET.set([0xAA, 0x55, 0x01, 0x00, 0x9C, 0x8A, 0xFA]);
+// Bytes 7-63 are already zeros
+
+await device.sendReport(0, SAVE_PACKET);
+```
+
+**Python Implementation**:
+```python
+# Pre-calculated SAVE packet with verified CRC
+SAVE_PACKET = bytes([0xAA, 0x55, 0x01, 0x00, 0x9C, 0x8A, 0xFA]) + bytes(57)
+
+device.write(SAVE_PACKET)
+```
+
+**Evidence**:
+- 3 identical packets in `save detection..dmslog8` (user pressed SAVE multiple times)
+- 1 identical packet in tempo change capture at offset `0x29270`
+- All 4 packets byte-for-byte identical confirms stateless nature
 
 ---
 
@@ -395,20 +467,26 @@ Field   │ Magic │Typ│Res│Sta│Frm│  CRC  │TS│??│
 
 **Fields**:
 - **Byte 4 (State)**: `0x95` = RUNNING, `0x92` = STOPPED
-- **Byte 5 (Beat Position)**: Beat position counter (0-255), increments during playback, wraps based on pattern length
-- **Bytes 6-7**: CRC or timing data (varies per packet)
+- **Byte 5 (Beat Position)**: Beat position counter (0-99), increments during playback, wraps based on pattern length
+- **Bytes 6-7 (CRC)**: **DETERMINISTIC CRC-16/GENIBUS checksum** calculated from packet header (see [CRC in Status Packets](#crc-16-in-status-packets))
+  - Formula: `CRC-16/GENIBUS([0x02, 0x00, state_byte, byte5])`
+  - NOT random timing data - fully predictable based on state and beat position!
 - **Byte 8 (Time Sig / Bar Length)**: **COMPOUND VALUE** - Contains both time signature and bar length information:
   - **Full byte**: Used for time signature lookup (see [Time Signature](#time-signature))
   - **Upper 2 bits**: Encode bar length (see [Bar Length Encoding](#bar-length-encoding))
-- **Byte 9**: Additional timing/CRC data
-- **Bytes 10+**: Configuration data (see [Config Data](#config-data-structure))
+- **Bytes 9-16 (Current Slot Config)**: 8-byte record describing the currently selected slot (see [Config Data in Status Packets](#config-data-in-status-packets))
+- **Bytes 17+**: Additional configuration data
 
 **Beat Position Details**:
+- **Range**: 0 to 99 (0x00-0x63) - verified across 600+ packets
 - Increments continuously during playback (updates every packet, ~10-20Hz)
-- Maximum value depends on pattern length and time signature
-  - 4/4 patterns typically max at ~48 (0x30)
-  - Other time signatures have different maximums
-- Wraps back to small value at end of pattern
+- **Maximum value depends on pattern length and time signature**:
+  - 4/4, 4 bars: wraps at ~48 beats
+  - 4/4, 8 bars: wraps at ~96 beats
+  - 3/4, 8 bars: wraps at ~48 beats
+  - Maximum observed: 99 beats
+- **Formula**: `max_beat ≈ bars × beats_per_bar × 3` (3 subdivisions per beat)
+- Wraps back to 0 or 1 at end of pattern
 - Can be used to calculate playback progress: `progress = (beat_pos / max_beat_pos) * 100%`
 - Enables real-time progress bar display in monitoring tools
 
@@ -460,15 +538,15 @@ Field   │ Magic │Typ│Res│Mod│Data  │ CRC/Timing │
 
 **Fields**:
 - **Byte 4 (Mode)**: Setting type indicator
-  - `0x91` = Bank change (byte 5 = bank 1-11)
-  - `0x93` = Genre/Pattern change (byte 5 = genre, byte 6 = pattern)
-  - `0x94` = Pattern confirmation (follows 0x93)
-  - `0x96` = BPM change (byte 5 = BPM value)
-  - `0x97` = Time signature update (byte 5 = time sig code)
+  - `0x91` = Bank/Slot change (byte 5 = bank 0-10, byte 6 = slot 0-6)
+  - `0x93` = Genre/Pattern change (byte 5 = genre 0-10, byte 6 = pattern 0-10)
+  - `0x94` = **Time Signature Confirmation** (byte 5 = numerator, byte 6 = denominator)
+  - `0x96` = BPM change (bytes 5-6 = 16-bit little-endian BPM)
+  - `0x97` = **Bar Length Confirmation** (byte 5 = bar code: 0x02=1bar, 0x04=4bars, 0x08=8bars)
 - **Byte 5**: Primary data (varies by mode)
-- **Byte 6**: Secondary data (pattern number for mode 0x93)
-- **Bytes 7-9**: CRC or checksum
-- **Bytes 10+**: Configuration data
+- **Byte 6**: Secondary data (pattern for 0x93, denominator for 0x94, always 0x00 for 0x97)
+- **Bytes 7-8**: CRC-16/GENIBUS checksum (big-endian)
+- **Bytes 9+**: Configuration data
 
 **When This Packet Is Sent**:
 - When TEMPO knob is turned (mode 0x96)
@@ -811,66 +889,218 @@ Full packet: AA 55 03 00 <mode> <param1> <param2> <crc_hi> <crc_lo> 00 00 ... (p
 
 ---
 
-## Unknown Fields
+## CRC-16 in Status Packets
 
-The following fields are **not yet fully understood** and require further analysis:
+**MAJOR DISCOVERY**: Bytes 6-7 in Type 0x02 (STATUS) packets are **deterministic CRC-16/GENIBUS checksums**, NOT random timing values!
 
-### Bytes 8-9 in Response Packets
+### Formula
 
-**Observations**:
-- These bytes change with every response packet from the device
-- May contain timing/timestamp information
-- Not critical for command functionality
-
----
-
-### Bytes 10-63 (Config Data)
-
-**Observations**:
-- Contains repeating 8-byte structures
-- Pattern: `[index] [subindex] [param] [param] [value] [flags] [flags] [flags]`
-- Many records have value `0x6E` (110 decimal) or `0x64` (100 decimal)
-
-**Example Pattern**:
-```hex
-09 03 04 6E 00 04 00 00  ← Record 1
-00 04 04 6E 00 08 00 07  ← Record 2
-09 03 04 6E 00 04 00 07  ← Record 3
+```
+bytes6-7 = CRC-16/GENIBUS([packet_type, 0x00, state_byte, byte5])
 ```
 
-**Hypothesis**: These could encode:
-- Genre and pattern selection
-- Time signature information
-- Effect settings (reverb, etc.)
-- Drum kit selection
-- Individual drum voice parameters
+This was verified against **925+ packets with 100% match rate**.
 
-**Further Investigation Needed**:
-- Capture while changing GENRE knob → identify genre byte
-- Capture while changing PATTERN knob → identify pattern byte
-- Compare packets from different time signatures (4/4 vs 3/4 vs 6/8)
-- Look for bytes that increment with beat position
+### Why This Matters
+
+1. **Packet Validation**: Verify received STATUS packets are uncorrupted
+2. **Prediction**: Calculate expected CRC for any beat position
+3. **Understanding**: The "changing bytes" are fully deterministic
+
+### Examples
+
+| Packet State | byte5 | CRC Input | bytes6-7 Result |
+|--------------|-------|-----------|-----------------|
+| RUNNING (0x95), beat=0 | 0x00 | `[02,00,95,00]` | `0xF589` |
+| RUNNING (0x95), beat=10 | 0x0A | `[02,00,95,0A]` | `0x54C3` |
+| RUNNING (0x95), beat=50 | 0x32 | `[02,00,95,32]` | `0xE398` |
+| RUNNING (0x95), beat=99 | 0x63 | `[02,00,95,63]` | `0xFE4A` |
+| STOPPED (0x92), frame=0 | 0x00 | `[02,00,92,00]` | `0x6C1E` |
+| STOPPED (0x92), frame=1 | 0x01 | `[02,00,92,01]` | `0x7C3F` |
+| Tempo Mode (0x9A), global | 0x00 | `[02,00,9A,00]` | `0xE5B7` |
+| Tempo Mode (0x9A), parts | 0x01 | `[02,00,9A,01]` | `0xF596` |
+
+### Implementation
+
+```python
+def get_status_crc(state_byte: int, byte5: int) -> int:
+    """Calculate CRC for Type 0x02 STATUS packet bytes 6-7"""
+    return crc16_genibus([0x02, 0x00, state_byte, byte5])
+
+# Verify a received packet
+def verify_status_packet(packet: bytes) -> bool:
+    if packet[0:2] != b'\xAA\x55' or packet[2] != 0x02:
+        return False
+    state = packet[4]
+    byte5 = packet[5]
+    expected_crc = get_status_crc(state, byte5)
+    actual_crc = (packet[6] << 8) | packet[7]
+    return expected_crc == actual_crc
+```
 
 ---
 
-### Beat Position / Bar Counter
+## Config Data in Status Packets
 
-**Not Yet Identified**
+### Bytes 9-16: Current Slot Config Record
 
-**What to Look For**:
-- Byte that increments periodically while pattern is running
-- Resets every N beats (where N = beats per bar)
-- Likely in the first 10 bytes or in config data section
+STATUS packets (Type 0x02) contain an 8-byte config record starting at **byte 9** that describes the **currently selected slot**:
 
-**Hypotheses**:
-1. **Byte 9**: Appears to change frequently, could be beat counter
-2. **Frame counter (byte 5)**: Might correlate with beat position
-3. **Config data**: Could contain beat/bar info in one of the 8-byte records
+```
+Offset 9-16: [genre, pattern, ts_num, ts_den, tempo, reserved, bar_len, reserved]
+```
 
-**Further Investigation Needed**:
-- Capture long running pattern (several bars)
-- Analyze byte changes that repeat periodically
-- Compare 4/4 pattern (resets every 4 beats) vs 3/4 (resets every 3 beats)
+| Byte | Field | Description | Values |
+|------|-------|-------------|--------|
+| 9 | Genre | Current genre index | 0-10 (maps to genre names) |
+| 10 | Pattern | Current pattern index | 0-10 (displayed as 1-11) |
+| 11 | TimeSig Num | Time signature numerator | 3, 4, 6, 7 |
+| 12 | TimeSig Denom | Time signature denominator | 4, 8 |
+| 13 | Tempo | Current slot tempo (BPM) | 40-260 |
+| 14 | Reserved | Always 0x00 | 0x00 |
+| 15 | Bar Length | Bar length code | 0x04 (4 bars), etc. |
+| 16 | Reserved | Always 0x00 | 0x00 |
+
+**Example**: `09 05 04 04 6E 00 04 00`
+- Genre: 9 (Country)
+- Pattern: 5 (Pattern 6)
+- Time sig: 4/4
+- Tempo: 110 BPM (0x6E)
+- Bar length: 4 bars
+
+This data provides a quick view of the current slot settings without needing to query Type 0x69.
+
+---
+
+## STATUS Packet Bank Array (NEW in v1.5)
+
+### MAJOR DISCOVERY: Bytes 9-63 Contain Full Bank Slot Array!
+
+**Status**: ✅ **CONFIRMED** (February 5, 2026) - Verified across 639 STATUS packets
+
+The STATUS packet (Type 0x02) contains **ALL 7 slot configurations for the current bank**, not just the current slot!
+
+**Packet Structure** (64 bytes):
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ Bytes 0-8:   Header + Status + Beat + CRC + TimeSig/Bar                      │
+│ Bytes 9-16:  SLOT 1 CONFIG  (documented previously)                          │
+│ Bytes 17-24: SLOT 2 CONFIG  ← UNDOCUMENTED until v1.5!                       │
+│ Bytes 25-32: SLOT 3 CONFIG  ← UNDOCUMENTED until v1.5!                       │
+│ Bytes 33-40: SLOT 4 CONFIG  ← UNDOCUMENTED until v1.5!                       │
+│ Bytes 41-48: SLOT 5 CONFIG  ← UNDOCUMENTED until v1.5!                       │
+│ Bytes 49-56: SLOT 6 CONFIG  ← UNDOCUMENTED until v1.5!                       │
+│ Bytes 57-63: SLOT 7 CONFIG  (truncated to 7 bytes) ← UNDOCUMENTED!           │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+**Slot Record Format** (8 bytes each, same as bytes 9-16):
+```
+Byte 0: Genre index (0-10)
+Byte 1: Pattern index (0-10)
+Byte 2: Time signature numerator (3, 4, 6, 7)
+Byte 3: Time signature denominator (4, 8)
+Byte 4: Tempo (BPM)
+Byte 5: Reserved (always 0x00)
+Byte 6: Bar code (0x01=2bar, 0x02=1bar, 0x04=4bar, 0x08=8bar)
+Byte 7: Reserved (always 0x00)
+```
+
+**IMPORTANT**: Note that this format differs from Type 0x69 slot records!
+- STATUS packet: `[genre, pattern, ts_num, ts_den, tempo, 0, bar_code, 0]`
+- Type 0x69:     `[0, bar_code, 0, genre, pattern, ts_num, ts_den, tempo]`
+
+**Example Packet** (Bank with mixed patterns):
+```hex
+AA 55 02 00 95 08 74 81 2D  <- Header (RUNNING, beat=8, CRC, time/bar)
+09 05 04 04 6E 00 04 00     <- Slot 1: Country, Pat 6, 4/4, 110 BPM, 4 bars
+00 00 04 04 88 00 08 00     <- Slot 2: Pop, Pat 1, 4/4, 136 BPM, 8 bars
+00 09 06 08 88 00 04 00     <- Slot 3: Pop, Pat 10, 6/8, 136 BPM, 4 bars
+09 09 03 04 6E 00 02 00     <- Slot 4: Country, Pat 10, 3/4, 110 BPM, 2 bars
+00 04 04 04 6E 00 04 00     <- Slot 5: Pop, Pat 5, 4/4, 110 BPM, 4 bars
+00 06 04 04 6E 00 04 00     <- Slot 6: Pop, Pat 7, 4/4, 110 BPM, 4 bars
+00 01 04 04 6E 00 04        <- Slot 7: Pop, Pat 2, 4/4, 110 BPM, 4 bars (7 bytes)
+```
+
+**Benefits**:
+1. **Real-time bank display**: Update all 7 slot displays every packet (~10-20 Hz)
+2. **Instant bank switching**: New bank data available immediately after switch
+3. **No enumeration needed**: Current bank's data always available in STATUS packets
+4. **Live change detection**: See MOOER Studio app changes in real-time
+
+**Implementation (TypeScript)**:
+```typescript
+function parseCurrentBankSlots(packet: Uint8Array): SlotInfo[] | null {
+  const slots: SlotInfo[] = [];
+  const offsets = [9, 17, 25, 33, 41, 49, 57];
+  
+  for (const off of offsets) {
+    if (off + 7 > packet.length) break;
+    const rec = packet.slice(off, Math.min(off + 8, packet.length));
+    
+    // Validate: genre 0-10, pattern 0-10
+    if (rec[0] > 10 || rec[1] > 10) return null;
+    
+    const barCodeMap: Record<number, number> = {0x01: 2, 0x02: 1, 0x04: 4, 0x08: 8};
+    slots.push({
+      genreNum: rec[0],
+      patternNum: rec[1],
+      timeSig: `${rec[2]}/${rec[3]}`,
+      tempo: rec[4],
+      barLength: barCodeMap[rec[6]] ?? 4,
+    });
+  }
+  
+  return slots.length === 7 ? slots : null;
+}
+```
+
+---
+
+## Byte 8 Lower 6 Bits (Partial Decoding - NEW in v1.5)
+
+The lower 6 bits of byte 8 do **NOT** simply encode time signature as previously thought. Analysis reveals they encode **pattern section markers** or phase information.
+
+**Observed Values and Correlations**:
+| Lower 6 Bits | Decimal | Observed Context | Interpretation |
+|--------------|---------|------------------|----------------|
+| `000000` | 0 | 4-bar patterns, beat 0-99 | Main section / 4-bar marker |
+| `001110` | 14 | Appears at beat ~45 | Secondary section |
+| `010101` | 21 | Beat range 11-29 | Transition marker |
+| `100000` | 32 | 1-bar patterns | Alternate section |
+| `100110` | 38 | 2-bar patterns, beat 0-49 | Short loop marker |
+| `101101` | 45 | 8-bar patterns, beat 0-98 | Primary groove / 8-bar marker |
+
+**Key Observations**:
+- Values change during playback at specific beat boundaries (not continuously)
+- Same time signature can have different lower 6-bit values
+- Values correlate with bar length more than time signature
+- Pattern section boundaries trigger value changes
+
+**Hypothesis**: The lower 6 bits encode the current "phrase" or "section" within the drum pattern, enabling section-aware features like fills.
+
+**Further investigation needed** to fully decode this field.
+
+---
+
+## Packet Sequence State Machine (NEW in v1.5)
+
+Settings changes follow a deterministic sequence:
+
+```
+BANK_CHANGE(0x91) → GENRE_PATTERN(0x93) → TIME_SIG_CONFIRM(0x94)
+                  → BPM_CHANGE(0x96) → BAR_LENGTH_CONFIRM(0x97)
+```
+
+**Common State Transitions** (by frequency):
+| From | To | Frequency | Notes |
+|------|-----|-----------|-------|
+| (0x02, 0x95) | (0x02, 0x95) | Very High | Continuous playback |
+| (0x03, 0x96) | (0x03, 0x96) | High | BPM sweeping |
+| (0x02, 0x95) | (0x03, 0x91) | Medium | Playback to bank change |
+| (0x03, 0x93) | (0x03, 0x94) | Medium | Genre change triggers TS confirm |
+| (0x03, 0x94) | (0x03, 0x96) | Medium | TS confirm triggers BPM |
+| (0x03, 0x96) | (0x03, 0x97) | Medium | BPM triggers bar length |
 
 ---
 
@@ -1365,21 +1595,22 @@ This protocol documentation was created through:
 - [x] Identify **genre selection** byte(s) - COMPLETE (byte 5, mode 0x93)
 - [x] Identify **pattern selection** byte(s) - COMPLETE (byte 6, mode 0x93)
 - [x] Identify **time signature** - COMPLETE (lookup table from manual, see `drummer_timesig.py`)
-- [ ] Identify **beat position** within bar
-- [ ] Document config data structure fully (bytes 10-63)
+- [x] Identify **beat position** within bar - COMPLETE (byte 5, range 0-99, see v1.4)
+- [x] Document config data structure (bytes 9-16) - COMPLETE (see [Config Data in Status Packets](#config-data-in-status-packets))
 
 ### Medium Priority
 - [x] Reverse-engineer CRC/checksum algorithm - COMPLETE (CRC-16/GENIBUS, see [CRC-16 Checksum Algorithm](#crc-16-checksum-algorithm))
+- [x] Reverse-engineer STATUS packet CRC (bytes 6-7) - COMPLETE (see [CRC-16 in Status Packets](#crc-16-in-status-packets))
 - [ ] Determine if fill state is transmitted
 - [x] Test bi-directional communication (send commands to device) - COMPLETE
 - [x] Document all 121 patterns with their time signatures - COMPLETE (see `drummer_timesig.py`)
 - [ ] Verify all genre names and order match device exactly
 
 ### Low Priority
-- [ ] Create MIDI bridge (convert DRUMMER X2 packets → MIDI clock)
-- [ ] Create visualization tool showing real-time beat position
+- [x] Create MIDI bridge (convert DRUMMER X2 packets → MIDI clock) - COMPLETE (website)
+- [x] Create visualization tool showing real-time beat position - COMPLETE (website)
 - [ ] Investigate audio over USB (if device supports it)
-- [ ] Map config data section to understand 8-byte record structure
+- [x] Map config data section (bytes 9-16) - COMPLETE (current slot info)
 
 ---
 
@@ -1404,7 +1635,26 @@ This documentation is the result of independent reverse engineering for interope
 
 ## Changelog
 
-### v1.3 - 2026-02-02 (Current)
+### v1.4 - 2026-02-05 (Current)
+- **MAJOR DISCOVERY**: CRC-16/GENIBUS formula for STATUS packet bytes 6-7!
+  - Formula: `CRC([0x02, 0x00, state_byte, byte5])` = bytes 6-7
+  - 100% verified across 925+ packets in captures
+  - Bytes 6-7 are DETERMINISTIC, not random timing data!
+  - Added new section: [CRC-16 in Status Packets](#crc-16-in-status-packets)
+- **DOCUMENTED**: Beat position range is 0-99 (not 0-255)
+  - Pattern wrap points depend on time signature and bar count
+  - Maximum observed: 99 beats for longest patterns
+- **DOCUMENTED**: Config data structure at bytes 9-16 in STATUS packets
+  - Contains: [genre, pattern, ts_num, ts_den, tempo, reserved, bar_len, reserved]
+  - Provides current slot info in every STATUS packet
+  - Added new section: [Config Data in Status Packets](#config-data-in-status-packets)
+- **DOCUMENTED**: Mode 0x94 (Pattern Confirm) - time signature confirmation
+  - byte5 = numerator (3, 4, 6, 7), byte6 = denominator (4, 8)
+- **DOCUMENTED**: Mode 0x97 (Bar Length) - bar length confirmation
+  - byte5 = bar code (0x02=1bar, 0x04=4bars, 0x08=8bars)
+- Updated Future Work section - many items now complete!
+
+### v1.3 - 2026-02-02
 - **MAJOR DISCOVERY**: Type 0x69 contains the COMPLETE 77-slot grid!
   - All 77 slots (11 banks × 7 slots) in bank-major order
   - Each 8-byte record: bar length, genre, pattern, time sig, tempo

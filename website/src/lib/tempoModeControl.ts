@@ -4,15 +4,23 @@
 // CONFIRMED: Tempo mode uses Type 0x02, Mode 0x9A (same packet for read/write!)
 // Set Global: AA 55 02 00 9A 00 E5 B7
 // Set Parts:  AA 55 02 00 9A 01 F5 96
+//
+// CONFIRMED: Save command uses Type 0x01, Mode 0x9C (stateless, fixed packet)
+// Save:       AA 55 01 00 9C 8A FA 00 00...
 
 import { deviceStore, getDeviceState, subscribeDevice, type TempoMode } from "../stores/deviceStore";
 import { addOutput } from "./uiHelpers";
+import { sendStateRequest } from "./deviceCommunication";
 
 // Pre-calculated packets with verified CRC (CRC-16/GENIBUS over [0x02, 0x00, 0x9A, mode])
 const TEMPO_MODE_PACKETS = {
   global: new Uint8Array([0xAA, 0x55, 0x02, 0x00, 0x9A, 0x00, 0xE5, 0xB7]),
   parts: new Uint8Array([0xAA, 0x55, 0x02, 0x00, 0x9A, 0x01, 0xF5, 0x96]),
 } as const;
+
+// Pre-calculated SAVE packet with verified CRC (CRC-16/GENIBUS over [0x01, 0x00, 0x9C])
+// CRC result: 0xFA8A → bytes 0x8A, 0xFA (little-endian)
+const SAVE_PACKET_HEADER = new Uint8Array([0xAA, 0x55, 0x01, 0x00, 0x9C, 0x8A, 0xFA]);
 
 /**
  * Send a tempo mode change command to the device (Global or Parts)
@@ -45,7 +53,8 @@ export async function sendTempoModeCommand(mode: TempoMode): Promise<void> {
       packet
     );
     
-    // Update UI immediately (will be confirmed by device response)
+    // Optimistically update store so UI responds immediately
+    // Device response will confirm (packetHandlers.ts also calls setTempoMode on 0x9A response)
     deviceStore.getState().setTempoMode(mode);
   } catch (err) {
     console.error("Tempo mode send error:", err);
@@ -56,8 +65,14 @@ export async function sendTempoModeCommand(mode: TempoMode): Promise<void> {
 /**
  * Send a save command to persist current slot settings to device memory
  * 
- * NOTE: Save command structure is still being investigated.
- * This uses Type 0x01, Mode 0x9C based on capture analysis.
+ * CONFIRMED: Save command is Type 0x01, Mode 0x9C with fixed CRC 0xFA8A
+ * Packet: AA 55 01 00 9C 8A FA 00 00... (64 bytes)
+ * 
+ * This command is STATELESS - the same packet is sent every time.
+ * It saves ALL pending changes for the currently selected slot.
+ * 
+ * After saving, we request the device state to confirm the save
+ * and update our store with the device's actual state (source of truth).
  */
 export async function sendSaveCommand(): Promise<void> {
   const state = getDeviceState();
@@ -67,21 +82,26 @@ export async function sendSaveCommand(): Promise<void> {
   }
 
   try {
-    // Create save packet: Type 0x01, Mode 0x9C (structure still being investigated)
+    // Create 64-byte packet with pre-calculated header (includes CRC)
     const packet = new Uint8Array(64);
-    packet[0] = 0xaa;
-    packet[1] = 0x55;
-    packet[2] = 0x01; // Type 0x01
-    packet[3] = 0x00;
-    packet[4] = 0x9c; // Mode 0x9C = possibly save command
+    packet.set(SAVE_PACKET_HEADER);
+    // Rest is already zeros (padding)
     
     await state.device.sendReport(0, packet as BufferSource);
     
     addOutput(
-      `Sent save command for current slot (Type 0x01 Mode 0x9C) - experimental`,
+      `Saved current slot settings (Type 0x01 Mode 0x9C)`,
       "SETTINGS_CHANGE",
       packet
     );
+    
+    // Wait briefly for device to process the save
+    await new Promise(resolve => setTimeout(resolve, 200));
+    
+    // Request device state to confirm save and update store with device's actual state
+    addOutput("Requesting device state to confirm save...", "INFO");
+    await sendStateRequest();
+    
   } catch (err) {
     console.error("Save command error:", err);
     addOutput(`Save command failed: ${err}`, "ERROR");
@@ -102,21 +122,15 @@ export async function toggleTempoMode(): Promise<void> {
  */
 export function initTempoModeControl(): void {
   const toggleBtn = document.getElementById("tempoModeToggleBtn") as HTMLButtonElement;
-  const saveBtn = document.getElementById("saveSlotBtn") as HTMLButtonElement;
 
   if (toggleBtn) {
     toggleBtn.addEventListener("click", () => toggleTempoMode());
-  }
-
-  if (saveBtn) {
-    saveBtn.addEventListener("click", () => sendSaveCommand());
   }
 
   // Set initial button state based on current device connection
   const state = getDeviceState();
   const isConnected = state.device && state.device.opened;
   if (toggleBtn) toggleBtn.disabled = !isConnected;
-  if (saveBtn) saveBtn.disabled = !isConnected;
 }
 
 /**
@@ -132,19 +146,17 @@ export function subscribeTempoModeControl(): void {
         const displayText = state.tempoMode.charAt(0).toUpperCase() + state.tempoMode.slice(1);
         modeDisplay.textContent = displayText;
         modeDisplay.className = state.tempoMode === "global" 
-          ? "status-value mode-global" 
-          : "status-value mode-parts";
+          ? "tempo-mode-value mode-global" 
+          : "tempo-mode-value mode-parts";
       }
     }
 
-    // Enable/disable buttons based on connection
+    // Enable/disable toggle button based on connection
     if (state.device !== prevState.device || state.connectionComplete !== prevState.connectionComplete) {
       const toggleBtn = document.getElementById("tempoModeToggleBtn") as HTMLButtonElement;
-      const saveBtn = document.getElementById("saveSlotBtn") as HTMLButtonElement;
       
       const isConnected = state.device && state.device.opened;
       if (toggleBtn) toggleBtn.disabled = !isConnected;
-      if (saveBtn) saveBtn.disabled = !isConnected;
     }
   });
 }
