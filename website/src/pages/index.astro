@@ -163,24 +163,24 @@ import Layout from "../layouts/Layout.astro";
       </div>
     </div>
 
-    <div class="panels">
-      <div class="panel panel-with-tempo">
-        <h2>Playback Status</h2>
-        <!-- Tempo control positioned in upper right below header -->
-        <div class="tempo-control disabled" id="tempoControl">
-          <div class="tempo-label">BPM</div>
+    <!-- Transport Control Panel - Song Grid -->
+    <div class="panel transport-panel">
+      <h2>Song Grid</h2>
+      
+      <!-- Playback Bar - Consolidated transport controls -->
+      <div class="playback-bar disabled" id="playbackBar">
+        <!-- Play/Stop Button -->
+        <button id="playPauseBtn" class="btn-play" disabled>&#9654; PLAY</button>
+        
+        <!-- Tempo Control -->
+        <div class="tempo-control" id="tempoControl">
           <div class="tempo-knob-container">
             <svg class="tempo-knob" id="tempoKnob" viewBox="0 0 100 100">
-              <!-- Outer track ring -->
               <circle class="knob-track" cx="50" cy="50" r="45" />
-              
-              <!-- Tick marks (11 marks for visual reference, positioned around 270° arc) -->
               <g class="knob-ticks">
-                <!-- Major ticks at min, mid, max -->
                 <line class="knob-tick major" x1="50" y1="8" x2="50" y2="14" transform="rotate(-135 50 50)" />
                 <line class="knob-tick major" x1="50" y1="8" x2="50" y2="14" transform="rotate(0 50 50)" />
                 <line class="knob-tick major" x1="50" y1="8" x2="50" y2="14" transform="rotate(135 50 50)" />
-                <!-- Minor ticks -->
                 <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-108 50 50)" />
                 <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-81 50 50)" />
                 <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(-54 50 50)" />
@@ -190,16 +190,10 @@ import Layout from "../layouts/Layout.astro";
                 <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(81 50 50)" />
                 <line class="knob-tick" x1="50" y1="8" x2="50" y2="12" transform="rotate(108 50 50)" />
               </g>
-              
-              <!-- Inner circle (grippable area) -->
               <circle class="knob-inner" cx="50" cy="50" r="35" />
-              
-              <!-- Indicator line (rotates based on BPM) -->
               <g class="knob-indicator-group">
                 <line class="knob-indicator" x1="50" y1="50" x2="50" y2="22" />
               </g>
-              
-              <!-- Center dot -->
               <circle class="knob-center" cx="50" cy="50" r="4" />
             </svg>
           </div>
@@ -210,69 +204,32 @@ import Layout from "../layouts/Layout.astro";
           </div>
           <button class="btn-tap" id="tapTempoBtn" disabled>TAP</button>
         </div>
-        <div class="data-item">
-          <div class="data-label">State:</div>
-          <div class="data-value" id="state">-</div>
-        </div>
-        <div class="data-item">
-          <div class="data-label">Running:</div>
-          <div class="data-value" id="running">-</div>
-        </div>
-        <div class="data-item">
-          <div class="data-label">BPM:</div>
-          <div class="data-value" id="bpm">-</div>
-        </div>
-        <div class="data-item" style="display: block;">
-          <div class="data-label">Beat Position:</div>
+        
+        <!-- Beat Position & Progress -->
+        <div class="beat-position-group">
           <div class="beat-display">
             <span id="frame" class="beat-number">-</span>
             <span class="beat-separator">/</span>
             <span id="maxBeat" class="beat-max">-</span>
           </div>
           <div class="progress-container">
-            <div class="progress-bar-fill" id="progressBar" style="width: 0%;">
-            </div>
+            <div class="progress-bar-fill" id="progressBar" style="width: 0%;"></div>
             <span class="progress-percentage" id="progressPercent">0%</span>
           </div>
         </div>
-        <div class="card-buttons" style="margin-top: 15px;">
-          <button id="playPauseBtn" class="btn-play" disabled>&#9654; PLAY</button>
+        
+        <!-- Time Signature -->
+        <div class="playback-info-group">
+          <span class="playback-info-label">Time Sig</span>
+          <span class="playback-info-value" id="timeSig">-</span>
+        </div>
+        
+        <!-- Bar Length -->
+        <div class="playback-info-group">
+          <span class="playback-info-label">Bars</span>
+          <span class="playback-info-value" id="barLength">-</span>
         </div>
       </div>
-
-       <div class="panel">
-         <h2>Active Slot</h2>
-         <div class="data-item">
-           <div class="data-label">Bank:</div>
-           <div class="data-value" id="bank">-</div>
-         </div>
-         <div class="data-item">
-           <div class="data-label">Slot:</div>
-           <div class="data-value" id="slot">-</div>
-         </div>
-         <div class="data-item">
-           <div class="data-label">Genre:</div>
-           <div class="data-value" id="genre">-</div>
-         </div>
-         <div class="data-item">
-           <div class="data-label">Pattern:</div>
-           <div class="data-value" id="pattern">-</div>
-         </div>
-         <div class="data-item">
-           <div class="data-label">Time Sig:</div>
-           <div class="data-value" id="timeSig">-</div>
-         </div>
-         <div class="data-item">
-           <div class="data-label">Bar Length:</div>
-           <div class="data-value" id="barLength">-</div>
-         </div>
-       </div>
-
-    </div>
-
-    <!-- Transport Control Panel - Song Grid -->
-    <div class="panel transport-panel">
-      <h2>Song Grid</h2>
       
       <!-- Slot Control Bar - Genre Dropdown + Pattern Buttons -->
       <div class="slot-control-bar disabled" id="slotControlBar">

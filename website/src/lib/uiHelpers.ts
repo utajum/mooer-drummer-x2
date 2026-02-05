@@ -182,60 +182,14 @@ function updateDeviceInfoDisplay(state: DeviceStateType): void {
 }
 
 /**
- * Update playback state display (state text, running indicator)
- */
-function updatePlaybackStateDisplay(state: DeviceStateType): void {
-  const stateEl = document.getElementById("state");
-  const runningEl = document.getElementById("running");
-  
-  if (stateEl) stateEl.textContent = state.currentState || "-";
-  if (runningEl) runningEl.textContent = state.currentState === "RUNNING" ? "Yes" : "No";
-}
-
-/**
- * Update BPM display
- */
-function updateBpmDisplay(state: DeviceStateType): void {
-  const bpmEl = document.getElementById("bpm");
-  if (bpmEl) bpmEl.textContent = state.currentBpm?.toString() ?? "-";
-}
-
-/**
- * Update pattern info display (genre, pattern, time sig, bar length)
+ * Update pattern info display (time sig, bar length only - other info shown in slot grid)
  */
 function updatePatternInfoDisplay(state: DeviceStateType): void {
-  const genreEl = document.getElementById("genre");
-  const patternEl = document.getElementById("pattern");
   const timeSigEl = document.getElementById("timeSig");
   const barLengthEl = document.getElementById("barLength");
 
-  if (genreEl) genreEl.textContent = state.currentGenre || "-";
-  if (patternEl) {
-    patternEl.textContent = state.currentPattern === null 
-      ? "-" 
-      : (state.currentPattern + 1).toString();
-  }
   if (timeSigEl) timeSigEl.textContent = state.currentTimeSig || "-";
   if (barLengthEl) barLengthEl.textContent = state.currentBarLength?.toString() ?? "-";
-}
-
-/**
- * Update bank/slot display
- */
-function updateBankSlotDisplay(state: DeviceStateType): void {
-  const bankEl = document.getElementById("bank");
-  const slotEl = document.getElementById("slot");
-
-  if (bankEl) {
-    bankEl.textContent = state.currentBank === null 
-      ? "-" 
-      : (state.currentBank + 1).toString();
-  }
-  if (slotEl) {
-    slotEl.textContent = state.currentSlot === null 
-      ? "-" 
-      : (state.currentSlot + 1).toString();
-  }
 }
 
 /**
@@ -253,12 +207,26 @@ function updateTempoModeElement(state: DeviceStateType): void {
 }
 
 /**
- * Handle device connection change (play button state, tempo mode reset)
+ * Handle device connection change (play button state, playback bar state, tempo mode reset)
  */
 function handleDeviceConnectionChange(state: DeviceStateType): void {
   const playBtn = document.getElementById("playPauseBtn") as HTMLButtonElement;
+  const playbackBar = document.getElementById("playbackBar");
+  
+  // Use same logic as tempoControl: device exists AND connectionComplete
+  const isFullyConnected = state.device?.opened && state.connectionComplete;
+  
   if (playBtn) {
-    playBtn.disabled = !state.device?.opened;
+    playBtn.disabled = !isFullyConnected;
+  }
+  
+  // Enable/disable the playback bar based on connection state
+  if (playbackBar) {
+    if (isFullyConnected) {
+      playbackBar.classList.remove("disabled");
+    } else {
+      playbackBar.classList.add("disabled");
+    }
   }
   
   // When device disconnects, reset tempo mode to "-"
@@ -266,7 +234,7 @@ function handleDeviceConnectionChange(state: DeviceStateType): void {
     const tempoModeEl = document.getElementById("tempoModeDisplay");
     if (tempoModeEl) {
       tempoModeEl.textContent = "-";
-      tempoModeEl.className = "data-value";
+      tempoModeEl.className = "tempo-mode-value";
     }
   }
 }
@@ -283,33 +251,15 @@ export function initUISubscriptions(): void {
       updateDeviceInfoDisplay(state);
     }
 
-    // Playback state changed
-    if (state.currentState !== prevState.currentState) {
-      updatePlaybackStateDisplay(state);
-    }
-
-    // BPM changed
-    if (state.currentBpm !== prevState.currentBpm) {
-      updateBpmDisplay(state);
-    }
-
     // Beat position changed
     if (state.beatPosition !== prevState.beatPosition) {
       updateProgressBar();
     }
 
-    // Pattern info changed (any of 4 properties)
-    if (state.currentGenre !== prevState.currentGenre ||
-        state.currentPattern !== prevState.currentPattern ||
-        state.currentTimeSig !== prevState.currentTimeSig ||
+    // Pattern info changed (time sig or bar length)
+    if (state.currentTimeSig !== prevState.currentTimeSig ||
         state.currentBarLength !== prevState.currentBarLength) {
       updatePatternInfoDisplay(state);
-    }
-
-    // Bank/slot changed
-    if (state.currentBank !== prevState.currentBank ||
-        state.currentSlot !== prevState.currentSlot) {
-      updateBankSlotDisplay(state);
     }
 
     // Tempo mode changed
@@ -317,13 +267,10 @@ export function initUISubscriptions(): void {
       updateTempoModeElement(state);
     }
 
-    // Device connection changed
-    if (state.device !== prevState.device) {
+    // Device connection changed OR connection initialization completed
+    if (state.device !== prevState.device || 
+        state.connectionComplete !== prevState.connectionComplete) {
       handleDeviceConnectionChange(state);
-    }
-
-    // Connection initialization completed - update tempo mode display
-    if (state.connectionComplete && !prevState.connectionComplete) {
       updateTempoModeElement(state);
     }
   });
@@ -349,16 +296,9 @@ export function initUISubscriptions(): void {
 export function clearDeviceInfo(): void {
   deviceStore.getState().reset();
 
-  // Reset UI elements
+  // Reset UI elements (only those that still exist in the consolidated layout)
   const elements = {
-    state: "-",
-    running: "-",
-    bpm: "-",
     timeSig: "-",
-    genre: "-",
-    pattern: "-",
-    bank: "-",
-    slot: "-",
     barLength: "-",
     frame: "-",
     maxBeat: "-",

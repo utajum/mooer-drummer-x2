@@ -595,12 +595,220 @@ button:hover::before {
   font-size: 11px;
 }
 
-/* Panels Grid */
+/* Panels Grid (legacy - kept for potential future use) */
 .panels {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
   gap: 20px;
   margin-top: 20px;
+}
+
+/* =====================================================
+   PLAYBACK BAR - Consolidated Transport Controls
+   ===================================================== */
+
+.playback-bar {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 20px;
+  margin: -20px -20px 0 -20px;
+  width: calc(100% + 40px);
+  background: linear-gradient(
+    180deg,
+    rgba(10, 0, 21, 0.98) 0%,
+    rgba(26, 10, 46, 0.95) 100%
+  );
+  backdrop-filter: blur(8px);
+  border-bottom: 2px solid var(--neon-cyan);
+  box-shadow: 
+    0 4px 20px rgba(0, 255, 255, 0.15),
+    inset 0 -1px 0 rgba(0, 255, 255, 0.2);
+  flex-wrap: wrap;
+}
+
+.playback-bar.disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* Consistent height for all playback bar elements */
+.playback-bar-height {
+  height: 50px;
+  box-sizing: border-box;
+}
+
+/* Play button in playback bar */
+.playback-bar .btn-play {
+  flex-shrink: 0;
+  height: 50px;
+  padding: 0 20px;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Tempo control inline styling - horizontal layout */
+.playback-bar .tempo-control {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  height: 50px;
+}
+
+.playback-bar .tempo-knob-container {
+  width: 50px;
+  height: 50px;
+}
+
+.playback-bar .tempo-adjust {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  height: 50px;
+}
+
+.playback-bar .tempo-value {
+  font-size: 16px;
+  min-width: 36px;
+  text-align: center;
+}
+
+.playback-bar .tempo-control .btn-tempo-adjust {
+  width: 50px;
+  height: 50px;
+  min-width: 50px;
+  min-height: 50px;
+  font-size: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.playback-bar .btn-tap {
+  height: 50px;
+  padding: 0 12px;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Beat position group - with box styling like other info groups */
+.beat-position-group {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  flex: 1;
+  min-width: 200px;
+  height: 50px;
+  padding: 0 12px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--panel-border);
+  box-sizing: border-box;
+}
+
+.beat-position-group .beat-display {
+  flex-shrink: 0;
+}
+
+.beat-position-group .progress-container {
+  flex: 1;
+  min-width: 100px;
+  max-width: 300px;
+  margin-top: 0;
+}
+
+/* Playback info groups (Time Sig, Bar Length) */
+.playback-info-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 50px;
+  padding: 0 12px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--panel-border);
+  min-width: 60px;
+  box-sizing: border-box;
+}
+
+.playback-info-label {
+  font-size: 9px;
+  color: var(--neon-violet);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  text-shadow: 0 0 3px var(--neon-violet);
+}
+
+.playback-info-value {
+  font-size: 18px;
+  font-weight: bold;
+  color: var(--neon-yellow);
+  text-shadow: 
+    0 0 5px var(--neon-yellow),
+    0 0 10px rgba(249, 240, 2, 0.5);
+}
+
+/* Responsive adjustments for playback bar */
+@media (max-width: 900px) {
+  .playback-bar {
+    gap: 12px;
+    padding: 10px 15px;
+  }
+  
+  .beat-position-group {
+    min-width: 150px;
+  }
+  
+  .beat-position-group .progress-container {
+    max-width: 200px;
+  }
+}
+
+@media (max-width: 640px) {
+  .playback-bar {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 12px;
+  }
+  
+  .playback-bar .btn-play {
+    padding: 10px 16px;
+    font-size: 12px;
+  }
+  
+  .playback-bar .tempo-knob-container {
+    width: 40px;
+    height: 40px;
+  }
+  
+  .beat-position-group {
+    flex: 1 1 100%;
+    order: 10;
+    min-width: unset;
+  }
+  
+  .beat-position-group .progress-container {
+    max-width: none;
+    flex: 1;
+  }
+  
+  .playback-info-group {
+    padding: 6px 10px;
+    min-width: 50px;
+  }
+  
+  .playback-info-value {
+    font-size: 16px;
+  }
 }
 
 .panel {
@@ -1005,7 +1213,7 @@ button:hover::before {
   margin-bottom: 20px;
   display: flex;
   flex-direction: column;
-  height: 550px; /* Fixed height for scrollable area */
+  height: 650px; /* Fixed height for scrollable area */
 }
 
 /* Bank Grid Wrapper - matches output log structure */
@@ -1480,23 +1688,14 @@ button:hover::before {
    TEMPO CONTROL - Cyberpunk Potentiometer
    ===================================================== */
 
-/* Panel that contains tempo control needs relative positioning */
-.panel-with-tempo {
-  position: relative;
-}
-
-/* Tempo control container - fixed in upper right below header */
+/* Tempo control container - inline by default */
 .tempo-control {
-  position: absolute;
-  top: 60px; /* Below the h2 header line */
-  right: 15px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
   user-select: none;
   transition: opacity 0.3s ease;
-  z-index: 5;
 }
 
 .tempo-control.disabled {
@@ -1779,7 +1978,7 @@ button:hover::before {
   box-shadow: 
     0 4px 20px rgba(255, 0, 255, 0.2),
     inset 0 -1px 0 rgba(255, 0, 255, 0.3);
-  margin: -20px -20px 0 -20px;
+  margin: 0px -20px 0 -20px;
   width: calc(100% + 40px);
 }
 
@@ -2070,15 +2269,6 @@ button:hover::before {
 
 /* Responsive adjustments for tempo control */
 @media (max-width: 768px) {
-  .tempo-control {
-    position: static;
-    flex-direction: row;
-    gap: 10px;
-    width: 100%;
-    justify-content: flex-start;
-    margin-bottom: 15px;
-  }
-
   .tempo-knob-container {
     width: 50px;
     height: 50px;
