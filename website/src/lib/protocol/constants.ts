@@ -1,38 +1,10 @@
 // MOOER DRUMMER X2 - Device Configuration and Constants
 // Ported from pedal2web/config.js
-
-// Re-export core types for convenience
-export type {
-  BankIndex,
-  SlotIndex,
-  GenreIndex,
-  PatternIndex,
-  Bpm,
-  BarLength,
-  BeatPosition,
-  ParsedPacket,
-  SlotRecord,
-  DeviceError,
-  MidiError,
-  Result,
-} from "../types";
-
-export {
-  bankIndex,
-  slotIndex,
-  genreIndex,
-  patternIndex,
-  bpm,
-  barLength,
-  beatPosition,
-  unsafe,
-  Ok,
-  Err,
-  unwrap,
-  unwrapOr,
-  deviceError,
-  midiError,
-} from "../types";
+//
+// =============================================================================
+// IMPORTANT: Numeric constants are defined FIRST (before type imports)
+// This allows types.ts to import these constants without circular dependencies
+// =============================================================================
 
 // USB Device identifiers
 export const DRUMMER_X2 = {
@@ -43,6 +15,34 @@ export const DRUMMER_X2 = {
 // Protocol magic header
 export const MAGIC_HEADER = [0xaa, 0x55] as const;
 
+// =============================================================================
+// GRID DIMENSIONS
+// =============================================================================
+// Device has 11 banks x 7 slots = 77 total slots
+// Each slot can have one of 11 genres x 11 patterns = 121 pattern choices
+export const NUM_BANKS = 11;
+export const NUM_SLOTS = 7;
+export const NUM_PATTERNS = 11;
+export const NUM_GENRES = 11;
+
+// Derived: Maximum valid indices (0-indexed)
+export const MAX_BANK_INDEX = NUM_BANKS - 1; // 10
+export const MAX_SLOT_INDEX = NUM_SLOTS - 1; // 6
+export const MAX_GENRE_INDEX = NUM_GENRES - 1; // 10
+export const MAX_PATTERN_INDEX = NUM_PATTERNS - 1; // 10
+
+// =============================================================================
+// BPM CONSTRAINTS
+// =============================================================================
+// Protocol uses 16-bit little-endian encoding: byte5=low, byte6=high
+// Official manual states 40-260, but device actually accepts wider range!
+// Tested working: 10-360+ BPM (beyond official MOOER Studio app limits)
+export const MIN_BPM = 10;
+export const MAX_BPM = 360;
+
+// =============================================================================
+// BAR LENGTHS
+// =============================================================================
 // Bar length encoding (upper 2 bits of byte 8)
 // Index 0 = 0b00, Index 1 = 0b01, etc.
 export const BAR_LENGTHS = [8, 4, 1, 2] as const;
@@ -56,6 +56,12 @@ export const BAR_CODE_MAP: Record<number, number> = {
   0x08: 8, // 8 bars
 };
 
+// Valid bar lengths for validation
+export const VALID_BAR_LENGTHS = [1, 2, 4, 8] as const;
+
+// =============================================================================
+// GENRE NAMES
+// =============================================================================
 // Genre names (index matches protocol genre number)
 export const GENRES = [
   "Pop",
@@ -71,8 +77,10 @@ export const GENRES = [
   "Reggae",
 ] as const;
 
-// MIDI System Real-Time message constants
-// These are channel-less (global) messages
+// =============================================================================
+// MIDI CONSTANTS
+// =============================================================================
+// MIDI System Real-Time message constants (channel-less global messages)
 export const MIDI_CLOCK = 0xf8; // Timing Clock (24 PPQ)
 export const MIDI_START = 0xfa; // Start - begin playback from beginning
 export const MIDI_CONTINUE = 0xfb; // Continue - resume from current position
@@ -146,20 +154,45 @@ export const CMD_MODE_BPM = ModeCode.BpmChange;
 export const CMD_PLAY = 0x01;
 export const CMD_STOP = 0x00;
 
-// BPM constraints
-// Protocol uses 16-bit little-endian encoding: byte5=low, byte6=high
-// Official manual states 40-260, but device actually accepts wider range!
-// Tested working: 10-360+ BPM (beyond official MOOER Studio app limits)
-export const MIN_BPM = 10;
-export const MAX_BPM = 360;
+// =============================================================================
+// RE-EXPORT TYPES (after all constants are defined)
+// =============================================================================
+// Re-export core types for convenience
+export type {
+  BankIndex,
+  SlotIndex,
+  GenreIndex,
+  PatternIndex,
+  Bpm,
+  BarLength,
+  BeatPosition,
+  ParsedPacket,
+  SlotRecord,
+  DeviceError,
+  MidiError,
+  Result,
+} from "../types";
 
-// Grid dimensions
-// CORRECTED: Device has 11 banks (confirmed via Type 0x69 packet analysis)
-// Bank indices 0x00-0x0A visible in extended status packets
-export const NUM_BANKS = 11;
-export const NUM_SLOTS = 7;
-export const NUM_PATTERNS = 11;
-export const NUM_GENRES = 11;
+export {
+  bankIndex,
+  slotIndex,
+  genreIndex,
+  patternIndex,
+  bpm,
+  barLength,
+  beatPosition,
+  unsafe,
+  Ok,
+  Err,
+  unwrap,
+  unwrapOr,
+  deviceError,
+  midiError,
+} from "../types";
+
+// =============================================================================
+// HELPER FUNCTIONS
+// =============================================================================
 
 /**
  * Get genre name from genre number
@@ -169,4 +202,39 @@ export function getGenreName(genreNum: number | null): string {
     return GENRES[genreNum];
   }
   return "Unknown";
+}
+
+/**
+ * Check if a BPM value is valid
+ */
+export function isValidBpm(value: number): boolean {
+  return Number.isInteger(value) && value >= MIN_BPM && value <= MAX_BPM;
+}
+
+/**
+ * Check if a bank index is valid
+ */
+export function isValidBankIndex(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_BANK_INDEX;
+}
+
+/**
+ * Check if a slot index is valid
+ */
+export function isValidSlotIndex(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_SLOT_INDEX;
+}
+
+/**
+ * Check if a genre index is valid
+ */
+export function isValidGenreIndex(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_GENRE_INDEX;
+}
+
+/**
+ * Check if a pattern index is valid
+ */
+export function isValidPatternIndex(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_PATTERN_INDEX;
 }

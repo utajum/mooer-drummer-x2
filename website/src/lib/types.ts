@@ -1,6 +1,19 @@
 // MOOER DRUMMER X2 - Core Type Definitions
 // Branded types for type-safe protocol values + Result type for error handling
 
+// Import constants for validation bounds
+// NOTE: These imports are safe because constants.ts defines numeric constants
+// BEFORE importing from this file, avoiding circular dependencies.
+import {
+  MIN_BPM,
+  MAX_BPM,
+  MAX_BANK_INDEX,
+  MAX_SLOT_INDEX,
+  MAX_GENRE_INDEX,
+  MAX_PATTERN_INDEX,
+  VALID_BAR_LENGTHS,
+} from "./protocol/constants";
+
 // =============================================================================
 // BRANDED TYPES
 // =============================================================================
@@ -17,7 +30,7 @@ export type GenreIndex = Brand<number, "GenreIndex">; // 0-10 (11 genres)
 export type PatternIndex = Brand<number, "PatternIndex">; // 0-10 (11 patterns per genre)
 
 // Value types
-export type Bpm = Brand<number, "Bpm">; // 10-360
+export type Bpm = Brand<number, "Bpm">; // MIN_BPM to MAX_BPM
 export type BarLength = Brand<number, "BarLength">; // 1, 2, 4, or 8
 export type BeatPosition = Brand<number, "BeatPosition">; // 0-99
 
@@ -25,44 +38,45 @@ export type BeatPosition = Brand<number, "BeatPosition">; // 0-99
 // BRANDED TYPE CONSTRUCTORS
 // =============================================================================
 // These validate and create branded types. Returns null if invalid.
+// Uses constants from constants.ts for validation bounds.
 
 export function bankIndex(value: number): BankIndex | null {
-  if (Number.isInteger(value) && value >= 0 && value <= 10) {
+  if (Number.isInteger(value) && value >= 0 && value <= MAX_BANK_INDEX) {
     return value as BankIndex;
   }
   return null;
 }
 
 export function slotIndex(value: number): SlotIndex | null {
-  if (Number.isInteger(value) && value >= 0 && value <= 6) {
+  if (Number.isInteger(value) && value >= 0 && value <= MAX_SLOT_INDEX) {
     return value as SlotIndex;
   }
   return null;
 }
 
 export function genreIndex(value: number): GenreIndex | null {
-  if (Number.isInteger(value) && value >= 0 && value <= 10) {
+  if (Number.isInteger(value) && value >= 0 && value <= MAX_GENRE_INDEX) {
     return value as GenreIndex;
   }
   return null;
 }
 
 export function patternIndex(value: number): PatternIndex | null {
-  if (Number.isInteger(value) && value >= 0 && value <= 10) {
+  if (Number.isInteger(value) && value >= 0 && value <= MAX_PATTERN_INDEX) {
     return value as PatternIndex;
   }
   return null;
 }
 
 export function bpm(value: number): Bpm | null {
-  if (Number.isInteger(value) && value >= 10 && value <= 360) {
+  if (Number.isInteger(value) && value >= MIN_BPM && value <= MAX_BPM) {
     return value as Bpm;
   }
   return null;
 }
 
 export function barLength(value: number): BarLength | null {
-  if (value === 1 || value === 2 || value === 4 || value === 8) {
+  if ((VALID_BAR_LENGTHS as readonly number[]).includes(value)) {
     return value as BarLength;
   }
   return null;

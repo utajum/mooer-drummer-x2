@@ -21,6 +21,10 @@ import {
   STATE_BAR_LENGTH_CONFIRM,
   NUM_BANKS,
   NUM_SLOTS,
+  MIN_BPM,
+  MAX_BPM,
+  MAX_GENRE_INDEX,
+  MAX_PATTERN_INDEX,
 } from "./constants";
 import { syncDrummerToMidiOut, sendMIDISongPosition } from "../midi/midiClock";
 
@@ -488,7 +492,7 @@ function handleExtendedStatus(packet: Uint8Array): void {
   const globalBpm = packet[5];
 
   // Set global BPM if not already set
-  if (globalBpm >= 10 && globalBpm <= 260 && state.currentBpm === null) {
+  if (globalBpm >= MIN_BPM && globalBpm <= MAX_BPM && state.currentBpm === null) {
     deviceStore.getState().setBpm(globalBpm);
 
     // Only trigger MIDI sync after connection complete
@@ -570,9 +574,9 @@ function parseAndStoreSlotGrid(data: number[]): void {
       continue;
     }
 
-    // Validate genre and pattern indices (0-10 each) and tempo (valid range 10-260)
+    // Validate genre, pattern indices and tempo using constants
     // Push placeholder for invalid data to maintain alignment
-    if (genreNum > 10 || patternNum > 10 || tempo < 10) {
+    if (genreNum > MAX_GENRE_INDEX || patternNum > MAX_PATTERN_INDEX || tempo < MIN_BPM || tempo > MAX_BPM) {
       slots.push({ ...defaultSlot });
       continue;
     }

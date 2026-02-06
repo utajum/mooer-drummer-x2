@@ -16,9 +16,12 @@ import {
   ModeCode,
   BAR_LENGTHS,
   BAR_CODE_MAP,
-  GENRES,
   NUM_BANKS,
   NUM_SLOTS,
+  MIN_BPM,
+  MAX_BPM,
+  MAX_GENRE_INDEX,
+  MAX_PATTERN_INDEX,
 } from "./constants";
 
 // =============================================================================
@@ -197,7 +200,7 @@ function parseExtendedStatus(data: Uint8Array): ParsedPacket {
 
   // Global BPM at byte 5
   const globalBpmValue = data[5];
-  const globalBpm = (globalBpmValue >= 10 && globalBpmValue <= 260)
+  const globalBpm = (globalBpmValue >= MIN_BPM && globalBpmValue <= MAX_BPM)
     ? unsafe.bpm(globalBpmValue)
     : null;
 
@@ -249,8 +252,8 @@ function parseSlotRecord(data: Uint8Array, offset: number): SlotRecord | null {
     return null;
   }
 
-  // Validate genre, pattern, and tempo
-  if (genreNum > 10 || patternNum > 10 || tempo < 10) {
+  // Validate genre, pattern, and tempo using constants
+  if (genreNum > MAX_GENRE_INDEX || patternNum > MAX_PATTERN_INDEX || tempo < MIN_BPM || tempo > MAX_BPM) {
     return null;
   }
 
