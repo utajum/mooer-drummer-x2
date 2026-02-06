@@ -3,9 +3,6 @@
 
 import {
   CMD_MODE_PLAY_STOP,
-  CMD_MODE_BPM,
-  CMD_MODE_BANK_SLOT,
-  CMD_MODE_PATTERN,
   CMD_PLAY,
   CMD_STOP,
   MIN_BPM,
@@ -53,7 +50,7 @@ export const PACKET_SIZE = 64;
  * Internal: Create a 64-byte packet with magic header and type
  * Not exported - use the dedicated packet creation functions instead
  */
-function buildPacket(type: PacketType | number, data: number[]): Uint8Array {
+function buildPacket(type: number, data: number[]): Uint8Array {
   const packet = new Uint8Array(PACKET_SIZE);
   packet[0] = MAGIC_HEADER[0];
   packet[1] = MAGIC_HEADER[1];
@@ -79,7 +76,13 @@ export function createConnectPacket(): Uint8Array {
  * Structure: AA 55 02 00 90 00 0A 7C 00 ... (64 bytes)
  */
 export function createStateRequestPacket(): Uint8Array {
-  return buildPacket(PacketType.Status, [0x00, ModeCode.StateRequest, 0x00, 0x0a, 0x7c]);
+  return buildPacket(PacketType.Status, [
+    0x00,
+    ModeCode.StateRequest,
+    0x00,
+    0x0a,
+    0x7c,
+  ]);
 }
 
 /**
@@ -126,7 +129,7 @@ export function createStopPacket(): Uint8Array {
  * IMPORTANT: Requires valid CRC-16/GENIBUS checksum!
  */
 export function createSettingsPacket(
-  mode: ModeCode | number,
+  mode: number,
   params: number[]
 ): Uint8Array {
   // Data to calculate CRC over: packet type (0x03) + 0x00 + mode + params
@@ -136,7 +139,13 @@ export function createSettingsPacket(
   const crcLo = crc & 0xff;
 
   // Build packet: 0x00, mode, params..., crc_hi, crc_lo
-  return buildPacket(PacketType.Settings, [0x00, mode, ...params, crcHi, crcLo]);
+  return buildPacket(PacketType.Settings, [
+    0x00,
+    mode,
+    ...params,
+    crcHi,
+    crcLo,
+  ]);
 }
 
 /**
@@ -188,7 +197,10 @@ export function createGenrePatternPacket(
 ): Uint8Array {
   const clampedGenre = Math.max(0, Math.min(NUM_GENRES - 1, genre));
   const clampedPattern = Math.max(0, Math.min(NUM_PATTERNS - 1, pattern));
-  return createSettingsPacket(ModeCode.GenrePattern, [clampedGenre, clampedPattern]);
+  return createSettingsPacket(ModeCode.GenrePattern, [
+    clampedGenre,
+    clampedPattern,
+  ]);
 }
 
 // =============================================================================

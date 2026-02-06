@@ -30,10 +30,10 @@ import {
 
 /**
  * Parse a raw USB HID packet into a typed ParsedPacket
- * 
+ *
  * This is a PURE function - no side effects.
  * All state updates and UI changes should happen in the caller.
- * 
+ *
  * @param data - Raw 64-byte packet from device
  * @returns Typed ParsedPacket discriminated union
  */
@@ -79,7 +79,7 @@ function parseDeviceInfo(data: Uint8Array): ParsedPacket {
   // Extract firmware version (look for "V1.x.x" or "V2.x.x" pattern)
   let firmware = "Unknown";
   const versionRegex = /^V\d+\.\d+\.\d+/;
-  
+
   for (let i = 0; i < data.length - 7; i++) {
     // Look for 'V' followed by '1' or '2' (ASCII 0x56, 0x31/0x32)
     if (data[i] === 0x56 && (data[i + 1] === 0x31 || data[i + 1] === 0x32)) {
@@ -149,7 +149,7 @@ function parseSettings(data: Uint8Array): ParsedPacket {
   switch (mode) {
     case ModeCode.BpmChange: {
       // BPM is 16-bit little-endian
-      const bpmValue = byte5 + (byte6 * 256);
+      const bpmValue = byte5 + byte6 * 256;
       return { type: "bpm_change", bpm: unsafe.bpm(bpmValue) };
     }
 
@@ -195,21 +195,30 @@ function parseSettings(data: Uint8Array): ParsedPacket {
  */
 function parseExtendedStatus(data: Uint8Array): ParsedPacket {
   if (data.length < 6) {
-    return { type: "unknown", packetType: PacketType.ExtendedStatus, raw: data };
+    return {
+      type: "unknown",
+      packetType: PacketType.ExtendedStatus,
+      raw: data,
+    };
   }
 
   // Global BPM at byte 5
   const globalBpmValue = data[5];
-  const globalBpm = (globalBpmValue >= MIN_BPM && globalBpmValue <= MAX_BPM)
-    ? unsafe.bpm(globalBpmValue)
-    : null;
+  const globalBpm =
+    globalBpmValue >= MIN_BPM && globalBpmValue <= MAX_BPM
+      ? unsafe.bpm(globalBpmValue)
+      : null;
 
   // Parse slot records starting at byte 6
   // Each record is 8 bytes, up to 77 records total
   const slots: SlotRecord[] = [];
   const slotData = data.slice(6);
 
-  for (let i = 0; i + 7 < slotData.length && slots.length < NUM_BANKS * NUM_SLOTS; i += 8) {
+  for (
+    let i = 0;
+    i + 7 < slotData.length && slots.length < NUM_BANKS * NUM_SLOTS;
+    i += 8
+  ) {
     const record = parseSlotRecord(slotData, i);
     if (record) {
       slots.push(record);
@@ -221,7 +230,7 @@ function parseExtendedStatus(data: Uint8Array): ParsedPacket {
 
 /**
  * Parse a single slot record from Type 0x69 data
- * 
+ *
  * Record format (8 bytes):
  * [0]: Reserved (0x00)
  * [1]: Bar code (0x01=2bar, 0x02=1bar, 0x04=4bar, 0x08=8bar)
@@ -243,7 +252,9 @@ function parseSlotRecord(data: Uint8Array, offset: number): SlotRecord | null {
   const tempo = data[offset + 7];
 
   // Validate reserved bytes
-  if (b0 !== 0x00 || b2 !== 0x00) {
+  // NOTE: b0 is NOT always 0x00 - firmware uses it for flags (e.g., b0=1 for modified/saved slots)
+  // Only check b2 which appears to be truly reserved
+  if (b2 !== 0x00) {
     return null;
   }
 
@@ -253,7 +264,12 @@ function parseSlotRecord(data: Uint8Array, offset: number): SlotRecord | null {
   }
 
   // Validate genre, pattern, and tempo using constants
-  if (genreNum > MAX_GENRE_INDEX || patternNum > MAX_PATTERN_INDEX || tempo < MIN_BPM || tempo > MAX_BPM) {
+  if (
+    genreNum > MAX_GENRE_INDEX ||
+    patternNum > MAX_PATTERN_INDEX ||
+    tempo < MIN_BPM ||
+    tempo > MAX_BPM
+  ) {
     return null;
   }
 
@@ -274,13 +290,17 @@ function parseSlotRecord(data: Uint8Array, offset: number): SlotRecord | null {
  * Check if a packet has valid magic header
  */
 export function hasValidHeader(data: Uint8Array): boolean {
-  return data.length >= 2 && data[0] === MAGIC_HEADER[0] && data[1] === MAGIC_HEADER[1];
+  return (
+    data.length >= 2 &&
+    data[0] === MAGIC_HEADER[0] &&
+    data[1] === MAGIC_HEADER[1]
+  );
 }
 
 /**
  * Get the packet type from raw data
  */
-export function getPacketType(data: Uint8Array): PacketType | number | null {
+export function getPacketType(data: Uint8Array): number | null {
   if (data.length < 3) return null;
   if (!hasValidHeader(data)) return null;
   return data[2];
@@ -297,34 +317,50 @@ export function isPacketType(data: Uint8Array, type: PacketType): boolean {
 // TYPE GUARDS FOR PARSED PACKETS
 // =============================================================================
 
-export function isDeviceInfo(packet: ParsedPacket): packet is ParsedPacket & { type: "device_info" } {
+export function isDeviceInfo(
+  packet: ParsedPacket
+): packet is ParsedPacket & { type: "device_info" } {
   return packet.type === "device_info";
 }
 
-export function isStatus(packet: ParsedPacket): packet is ParsedPacket & { type: "status" } {
+export function isStatus(
+  packet: ParsedPacket
+): packet is ParsedPacket & { type: "status" } {
   return packet.type === "status";
 }
 
-export function isBpmChange(packet: ParsedPacket): packet is ParsedPacket & { type: "bpm_change" } {
+export function isBpmChange(
+  packet: ParsedPacket
+): packet is ParsedPacket & { type: "bpm_change" } {
   return packet.type === "bpm_change";
 }
 
-export function isGenrePattern(packet: ParsedPacket): packet is ParsedPacket & { type: "genre_pattern" } {
+export function isGenrePattern(
+  packet: ParsedPacket
+): packet is ParsedPacket & { type: "genre_pattern" } {
   return packet.type === "genre_pattern";
 }
 
-export function isBankSlot(packet: ParsedPacket): packet is ParsedPacket & { type: "bank_slot" } {
+export function isBankSlot(
+  packet: ParsedPacket
+): packet is ParsedPacket & { type: "bank_slot" } {
   return packet.type === "bank_slot";
 }
 
-export function isSlotGrid(packet: ParsedPacket): packet is ParsedPacket & { type: "slot_grid" } {
+export function isSlotGrid(
+  packet: ParsedPacket
+): packet is ParsedPacket & { type: "slot_grid" } {
   return packet.type === "slot_grid";
 }
 
-export function isTempoMode(packet: ParsedPacket): packet is ParsedPacket & { type: "tempo_mode" } {
+export function isTempoMode(
+  packet: ParsedPacket
+): packet is ParsedPacket & { type: "tempo_mode" } {
   return packet.type === "tempo_mode";
 }
 
-export function isUnknown(packet: ParsedPacket): packet is ParsedPacket & { type: "unknown" } {
+export function isUnknown(
+  packet: ParsedPacket
+): packet is ParsedPacket & { type: "unknown" } {
   return packet.type === "unknown";
 }

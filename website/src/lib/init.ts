@@ -36,9 +36,9 @@ let deferredPrompt: BeforeInstallPromptEvent | null = null;
  */
 function bindButtons(): void {
   const buttons: Record<string, () => void> = {
-    connectBtn: () => requestDeviceList(),
-    scanBtn: () => scanForDevices(),
-    disconnectBtn: () => disconnectDevice(),
+    connectBtn: () => void requestDeviceList(),
+    scanBtn: () => void scanForDevices(),
+    disconnectBtn: () => void disconnectDevice(),
     midiConnectBtn: () => toggleMIDIConnect(),
     clearLogBtn: () => clearOutput(),
     playPauseBtn: () => handlePlayButtonClick(),
@@ -79,24 +79,24 @@ async function initBrowserApis(): Promise<void> {
   ) as HTMLSelectElement;
 
   // Check WebHID support
-  if (!navigator.hid) {
+  if (navigator.hid) {
+    addOutput('WebHID ready. Click "Connect" to begin.', "INFO");
+  } else {
     addOutput("WebHID not supported in this browser", "ERROR");
     if (connectBtn) connectBtn.disabled = true;
     if (scanBtn) scanBtn.disabled = true;
-  } else {
-    addOutput('WebHID ready. Click "Connect" to begin.', "INFO");
   }
 
   // Check Web MIDI support
-  if (!navigator.requestMIDIAccess) {
-    addOutput("Web MIDI not supported in this browser", "ERROR");
-    if (midiOutputSelect) midiOutputSelect.disabled = true;
-  } else {
+  if ("requestMIDIAccess" in navigator) {
     const midiReady = await initMIDI();
     if (midiReady) {
       addOutput("Web MIDI ready. Select a MIDI output device.", "INFO");
       restoreMIDIDevice();
     }
+  } else {
+    addOutput("Web MIDI not supported in this browser", "ERROR");
+    if (midiOutputSelect) midiOutputSelect.disabled = true;
   }
 }
 
@@ -132,7 +132,7 @@ export async function initApp(): Promise<void> {
 }
 
 // PWA event handlers (must run before DOMContentLoaded)
-window.addEventListener("beforeinstallprompt", (e) => {
+globalThis.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   deferredPrompt = e as BeforeInstallPromptEvent;
   const installBtn = document.getElementById("installBtn");
@@ -141,7 +141,7 @@ window.addEventListener("beforeinstallprompt", (e) => {
   }
 });
 
-window.addEventListener("appinstalled", () => {
+globalThis.addEventListener("appinstalled", () => {
   console.log("PWA was installed");
   deferredPrompt = null;
   const installBtn = document.getElementById("installBtn");

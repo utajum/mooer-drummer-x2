@@ -6,6 +6,7 @@ import {
   deviceStore,
   getDeviceState,
   type SlotInfo,
+  type DeviceStateSnapshot,
 } from "../../stores/deviceStore";
 import { getMidiState } from "../../stores/midiStore";
 import {
@@ -27,8 +28,6 @@ import {
   MAX_PATTERN_INDEX,
 } from "./constants";
 import { syncDrummerToMidiOut, sendMIDISongPosition } from "../midi/midiClock";
-
-import type { DeviceStateSnapshot } from "../../stores/deviceStore";
 
 // Re-export the pure parser for use in other modules
 export {
@@ -492,7 +491,11 @@ function handleExtendedStatus(packet: Uint8Array): void {
   const globalBpm = packet[5];
 
   // Set global BPM if not already set
-  if (globalBpm >= MIN_BPM && globalBpm <= MAX_BPM && state.currentBpm === null) {
+  if (
+    globalBpm >= MIN_BPM &&
+    globalBpm <= MAX_BPM &&
+    state.currentBpm === null
+  ) {
     deviceStore.getState().setBpm(globalBpm);
 
     // Only trigger MIDI sync after connection complete
@@ -561,22 +564,36 @@ function parseAndStoreSlotGrid(data: number[]): void {
     const timeSigDenom = data[i + 6];
     const tempo = data[i + 7];
 
+    // Calculate which bank/slot this record represents for debug logging
+    const recordIndex = slots.length;
+    const debugBank = Math.floor(recordIndex / NUM_SLOTS) + 1;
+    const debugSlot = (recordIndex % NUM_SLOTS) + 1;
+
     // Check for invalid records - push placeholder to maintain alignment
-    // (must have reserved bytes = 0x00)
-    if (b0 !== 0x00 || b2 !== 0x00) {
+    // NOTE: b0 is NOT always 0x00 - firmware uses it for flags (e.g., b0=1 for modified slots)
+    // Only check b2 which appears to be truly reserved
+    if (b2 !== 0x00) {
+      console.warn(`[SlotGrid] Bank ${debugBank} Slot ${debugSlot}: Invalid reserved byte (b2=${b2})`);
       slots.push({ ...defaultSlot });
       continue;
     }
 
     // Check for invalid bar codes - push placeholder to maintain alignment
     if (!(barCode in BAR_CODE_MAP)) {
+      console.warn(`[SlotGrid] Bank ${debugBank} Slot ${debugSlot}: Invalid bar code (${barCode})`);
       slots.push({ ...defaultSlot });
       continue;
     }
 
     // Validate genre, pattern indices and tempo using constants
     // Push placeholder for invalid data to maintain alignment
-    if (genreNum > MAX_GENRE_INDEX || patternNum > MAX_PATTERN_INDEX || tempo < MIN_BPM || tempo > MAX_BPM) {
+    if (
+      genreNum > MAX_GENRE_INDEX ||
+      patternNum > MAX_PATTERN_INDEX ||
+      tempo < MIN_BPM ||
+      tempo > MAX_BPM
+    ) {
+      console.warn(`[SlotGrid] Bank ${debugBank} Slot ${debugSlot}: Invalid data (genre=${genreNum}, pattern=${patternNum}, tempo=${tempo})`);
       slots.push({ ...defaultSlot });
       continue;
     }
@@ -611,9 +628,10 @@ function parseAndStoreSlotGrid(data: number[]): void {
 
     // Populate the store with the complete grid
     // UI updates happen via store subscriptions in transportControl
+    // NOTE: Set progress BEFORE state to avoid race condition in subscribers
     deviceStore.getState().populateSlotGrid(grid);
-    deviceStore.getState().setEnumerationState("complete");
     deviceStore.getState().setEnumerationProgress(NUM_BANKS * NUM_SLOTS);
+    deviceStore.getState().setEnumerationState("complete"); // Triggers subscribers
 
     slotGridParsed = true;
   } else if (slots.length > 0) {
