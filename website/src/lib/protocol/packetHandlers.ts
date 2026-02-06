@@ -573,14 +573,14 @@ function parseAndStoreSlotGrid(data: number[]): void {
     // NOTE: b0 is NOT always 0x00 - firmware uses it for flags (e.g., b0=1 for modified slots)
     // Only check b2 which appears to be truly reserved
     if (b2 !== 0x00) {
-      console.warn(`[SlotGrid] Bank ${debugBank} Slot ${debugSlot}: Invalid reserved byte (b2=${b2})`);
+      console.debug(`[SlotGrid] Bank ${debugBank} Slot ${debugSlot}: Invalid reserved byte (b2=${b2})`);
       slots.push({ ...defaultSlot });
       continue;
     }
 
     // Check for invalid bar codes - push placeholder to maintain alignment
     if (!(barCode in BAR_CODE_MAP)) {
-      console.warn(`[SlotGrid] Bank ${debugBank} Slot ${debugSlot}: Invalid bar code (${barCode})`);
+      console.debug(`[SlotGrid] Bank ${debugBank} Slot ${debugSlot}: Invalid bar code (${barCode})`);
       slots.push({ ...defaultSlot });
       continue;
     }
@@ -593,7 +593,7 @@ function parseAndStoreSlotGrid(data: number[]): void {
       tempo < MIN_BPM ||
       tempo > MAX_BPM
     ) {
-      console.warn(`[SlotGrid] Bank ${debugBank} Slot ${debugSlot}: Invalid data (genre=${genreNum}, pattern=${patternNum}, tempo=${tempo})`);
+      console.debug(`[SlotGrid] Bank ${debugBank} Slot ${debugSlot}: Invalid data (genre=${genreNum}, pattern=${patternNum}, tempo=${tempo})`);
       slots.push({ ...defaultSlot });
       continue;
     }

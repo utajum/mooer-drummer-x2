@@ -1,8 +1,19 @@
 # MOOER DRUMMER X2 - USB HID Protocol Documentation
 
-**Version**: 1.5  
-**Date**: February 5, 2026  
+**Version**: 1.6  
+**Date**: February 6, 2026  
 **Status**: Reverse-engineered protocol (unofficial) - Fill confirmed hardware-only, SAVE verified!
+
+---
+
+## Changelog
+
+### v1.6 (February 6, 2026)
+- **DISCOVERY**: Byte 0 in Type `0x69` slot records is a **Slot Modified Flag**, not reserved
+  - `0x00` = Default/factory slot settings
+  - `0x01` = User-modified slot (saved by user)
+- **Extended BPM range confirmed**: 10-360 BPM works (not just 40-260)
+- Updated slot record documentation and examples
 
 ---
 
@@ -363,20 +374,20 @@ Field   │ Magic │Typ│Sub│Mod│BPM│ 77 × 8-byte slot records
 ```
 Offset  0   1   2   3   4   5   6   7
         ┌───┬───┬───┬───┬───┬───┬───┬───┐
-Bytes   │00 │BAR│00 │GNR│PTN│TSN│TSD│TMP│
+Bytes   │MOD│BAR│00 │GNR│PTN│TSN│TSD│TMP│
         └───┴───┴───┴───┴───┴───┴───┴───┘
 ```
 
 | Byte | Field | Description | Values |
 |------|-------|-------------|--------|
-| 0 | Reserved | Always 0x00 | `0x00` |
+| 0 | Modified | Slot modified flag | `0x00`=default/factory, `0x01`=user-modified |
 | 1 | Bar Code | Bar length encoding | `0x01`=2bar, `0x02`=1bar, `0x04`=4bar, `0x08`=8bar |
 | 2 | Reserved | Always 0x00 | `0x00` |
 | 3 | Genre | Genre index | `0x00`-`0x0A` (0-10, maps to genre names) |
 | 4 | Pattern | Pattern index | `0x00`-`0x0A` (0-10, patterns 1-11) |
 | 5 | TimeSig Num | Time signature numerator | `3`, `4`, `6`, `7` |
 | 6 | TimeSig Denom | Time signature denominator | `4`, `8` |
-| 7 | Tempo | Slot tempo (BPM) | 40-260 |
+| 7 | Tempo | Slot tempo (BPM) | 10-360 (extended range works!) |
 
 **Slot Index Mapping (BANK-MAJOR ORDER)**:
 ```
@@ -416,6 +427,10 @@ AA 55 69 02 98 78  00 08 00 09 05 04 04 6E ...
 **Verified Example** (Bank 2, Slot 4 = Record index 10):
 - From capture: Bank 2, Slot 4 contains Funk (genre=1), Pattern 9 (idx=8)
 - Record 10: `00 04 00 01 08 04 04 6E` → Funk Pat-9, 4/4, 110 BPM ✓
+
+**User-Modified Slot Example** (Bank 2, Slot 2):
+- Byte 0 = `0x01` indicates user has saved custom settings to this slot
+- Record 8: `01 04 00 02 05 04 04 78` → Blues Pat-6, 4/4, 120 BPM, **user-modified** ✓
 
 **Implementation (TypeScript)**:
 ```typescript

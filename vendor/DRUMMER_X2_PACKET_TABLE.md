@@ -1,6 +1,6 @@
 # MOOER DRUMMER X2 - Packet Table Quick Reference
 
-**Version**: 1.0 | **Date**: February 6, 2026 | **Protocol**: USB HID
+**Version**: 1.1 | **Date**: February 6, 2026 | **Protocol**: USB HID
 
 ---
 
@@ -222,19 +222,20 @@ Field: Magic     Type Sub  Mode GBPM Slot Records (616 bytes)
 ```
 Byte:   0    1    2    3    4    5    6    7
       ┌────┬────┬────┬────┬────┬────┬────┬────┐
-      │ 00 │ BR │ 00 │ GN │ PT │ TN │ TD │ TP │
+      │MOD │ BR │ 00 │ GN │ PT │ TN │ TD │ TP │
       └────┴────┴────┴────┴────┴────┴────┴────┘
-Field: Res  Bar  Res  Genre Pat  TSig-N TSig-D Tempo
+Field: Mod  Bar  Res  Genre Pat  TSig-N TSig-D Tempo
 ```
 
 | Field | Byte | Description |
 |-------|------|-------------|
+| Modified | 0 | Slot modified flag: `0x00`=default/factory, `0x01`=user-saved |
 | Bar | 1 | Bar code: `0x01`=2bar, `0x02`=1bar, `0x04`=4bar, `0x08`=8bar |
 | Genre | 3 | Genre index (0-10) |
 | Pattern | 4 | Pattern index (0-10) |
 | TSig-N | 5 | Time signature numerator (3, 4, 6, 7) |
 | TSig-D | 6 | Time signature denominator (4, 8) |
-| Tempo | 7 | Slot BPM (40-260) |
+| Tempo | 7 | Slot BPM (10-360, extended range works) |
 
 #### Slot Index Formula
 ```
@@ -618,6 +619,6 @@ function buildBpm(bpm: number): Uint8Array {
 
 ---
 
-**Document Version**: 1.0  
+**Document Version**: 1.1  
 **Generated**: February 6, 2026  
-**Source**: DRUMMER_X2_PROTOCOL.md v1.5
+**Source**: DRUMMER_X2_PROTOCOL.md v1.6
