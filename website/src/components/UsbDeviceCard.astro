@@ -1,0 +1,26 @@
+---
+// USB Device Card: Connection status and controls for USB HID device
+---
+
+<div class="status-card" id="usbCard">
+  <h2>USB Device</h2>
+  <div class="status-items-container">
+    <div class="status-item">
+      <div class="status-label">Status:</div>
+      <div class="status-value" id="statusText">Not connected</div>
+    </div>
+    <div class="status-item" id="deviceInfo" style="display: none;">
+      <div class="status-label">Device:</div>
+      <div class="status-value" id="deviceName">-</div>
+    </div>
+    <div class="status-item" id="firmwareInfo" style="display: none;">
+      <div class="status-label">Firmware:</div>
+      <div class="status-value" id="firmwareVersion">-</div>
+    </div>
+  </div>
+  <div class="card-buttons">
+    <button class="btn-primary" id="connectBtn">Connect</button>
+    <button class="btn-secondary" id="scanBtn">Scan</button>
+    <button class="btn-danger" id="disconnectBtn" disabled>Disconnect</button>
+  </div>
+</div>

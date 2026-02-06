@@ -4,35 +4,104 @@
 import { midiStore, getMidiState } from "../../stores/midiStore";
 import { addOutput, logError } from "../ui/log";
 import { updateMIDIStatusUI } from "../ui/statusDisplay";
-import { MIDI_CLOCK, MIDI_START, MIDI_STOP } from "../protocol/constants";
+import {
+  MIDI_CLOCK,
+  MIDI_START,
+  MIDI_STOP,
+  type Result,
+  type MidiError,
+  Ok,
+  Err,
+  midiError,
+} from "../protocol/constants";
 import { stopMIDIClock } from "./midiClock";
 
+// =============================================================================
+// RESULT-BASED API (Recommended)
+// =============================================================================
+
 /**
- * Initialize Web MIDI API
- * @returns True if MIDI access was granted
+ * Check if Web MIDI API is supported
  */
-export async function initMIDI(): Promise<boolean> {
+export function checkWebMIDISupport(): Result<void, MidiError> {
   if (!navigator.requestMIDIAccess) {
-    addOutput("Web MIDI API not supported in this browser", "MIDI_ERROR");
-    return false;
+    return Err(midiError(
+      "WEBMIDI_NOT_SUPPORTED",
+      "Web MIDI API is not supported in this browser"
+    ));
   }
+  return Ok(undefined);
+}
+
+/**
+ * Request MIDI access from the browser
+ */
+export async function requestMIDIAccess(): Promise<Result<MIDIAccess, MidiError>> {
+  const supported = checkWebMIDISupport();
+  if (!supported.ok) return supported;
 
   try {
     const midiAccess = await navigator.requestMIDIAccess({ sysex: false });
-    midiStore.getState().setMidiAccess(midiAccess);
-    addOutput("Web MIDI API initialized", "MIDI_INFO");
+    return Ok(midiAccess);
+  } catch (e) {
+    return Err(midiError("MIDI_ACCESS_DENIED", "MIDI access was denied", e));
+  }
+}
 
-    // Listen for device connection/disconnection
-    midiAccess.addEventListener("statechange", handleMIDIStateChange);
+/**
+ * Get the currently selected MIDI output
+ */
+export function getSelectedOutput(): Result<MIDIOutput, MidiError> {
+  const state = getMidiState();
+  if (!state.selectedOutput) {
+    return Err(midiError("NO_OUTPUT_SELECTED", "No MIDI output is selected"));
+  }
+  return Ok(state.selectedOutput);
+}
 
-    // Populate initial device list
-    updateMIDIOutputList();
+/**
+ * Send a MIDI message (Result-based)
+ */
+export function sendMIDI(data: number | number[]): Result<void, MidiError> {
+  const outputResult = getSelectedOutput();
+  if (!outputResult.ok) return outputResult;
 
-    return true;
-  } catch (error) {
-    logError(error, "MIDI access denied");
+  try {
+    const message = Array.isArray(data) ? data : [data];
+    outputResult.value.send(message);
+    return Ok(undefined);
+  } catch (e) {
+    return Err(midiError("SEND_FAILED", "Failed to send MIDI message", e));
+  }
+}
+
+// =============================================================================
+// LEGACY API (Backward Compatible)
+// =============================================================================
+
+/**
+ * Initialize Web MIDI API
+ * @returns Result with MIDIAccess or error
+ */
+export async function initMIDI(): Promise<boolean> {
+  const result = await requestMIDIAccess();
+
+  if (!result.ok) {
+    addOutput(result.error.message, "MIDI_ERROR");
     return false;
   }
+
+  const midiAccess = result.value;
+  midiStore.getState().setMidiAccess(midiAccess);
+  addOutput("Web MIDI API initialized", "MIDI_INFO");
+
+  // Listen for device connection/disconnection
+  midiAccess.addEventListener("statechange", handleMIDIStateChange);
+
+  // Populate initial device list
+  updateMIDIOutputList();
+
+  return true;
 }
 
 /**
@@ -123,12 +192,13 @@ export function updateMIDIOutputList(): void {
 /**
  * Select a MIDI output device
  */
-export function selectMIDIOutput(deviceId: string): boolean {
+export function selectMIDIOutput(deviceId: string): Result<MIDIOutput | null, MidiError> {
   const state = getMidiState();
 
   if (!state.midiAccess) {
-    addOutput("MIDI not initialized", "MIDI_ERROR");
-    return false;
+    const err = midiError("WEBMIDI_NOT_SUPPORTED", "MIDI not initialized");
+    addOutput(err.message, "MIDI_ERROR");
+    return Err(err);
   }
 
   if (!deviceId) {
@@ -137,13 +207,14 @@ export function selectMIDIOutput(deviceId: string): boolean {
     localStorage.removeItem("midiOutputDeviceId");
     localStorage.removeItem("midiOutputDeviceName");
     updateMIDIStatusUI();
-    return true;
+    return Ok(null);
   }
 
   const output = state.midiAccess.outputs.get(deviceId);
   if (!output) {
-    addOutput(`MIDI output device not found: ${deviceId}`, "MIDI_ERROR");
-    return false;
+    const err = midiError("OUTPUT_NOT_FOUND", `MIDI output device not found: ${deviceId}`);
+    addOutput(err.message, "MIDI_ERROR");
+    return Err(err);
   }
 
   midiStore
@@ -157,62 +228,52 @@ export function selectMIDIOutput(deviceId: string): boolean {
   addOutput(`Selected MIDI output: ${output.name}`, "MIDI_INFO");
   updateMIDIStatusUI();
 
-  return true;
+  return Ok(output);
 }
 
 /**
- * Send a MIDI message to the selected output
+ * Send a MIDI message to the selected output (legacy boolean return)
  */
 export function sendMIDIMessage(data: number | number[]): boolean {
-  const state = getMidiState();
-
-  if (!state.selectedOutput) {
-    return false;
+  const result = sendMIDI(data);
+  if (!result.ok) {
+    logError(result.error, "MIDI send error");
   }
-
-  try {
-    const message = Array.isArray(data) ? data : [data];
-    state.selectedOutput.send(message);
-    return true;
-  } catch (error) {
-    logError(error, "MIDI send error");
-    return false;
-  }
+  return result.ok;
 }
 
 /**
  * Send MIDI Start message (0xFA)
  */
-export function sendMIDIStart(): void {
-  const state = getMidiState();
-  if (!state.selectedOutput) {
+export function sendMIDIStart(): Result<void, MidiError> {
+  const result = sendMIDI(MIDI_START);
+  if (result.ok) {
+    addOutput("Sent MIDI START", "MIDI_OUT");
+  } else {
     addOutput("No MIDI output selected", "MIDI_ERROR");
-    return;
   }
-
-  sendMIDIMessage(MIDI_START);
-  addOutput("Sent MIDI START", "MIDI_OUT");
+  return result;
 }
 
 /**
  * Send MIDI Stop message (0xFC)
  */
-export function sendMIDIStop(): void {
-  const state = getMidiState();
-  if (!state.selectedOutput) {
+export function sendMIDIStop(): Result<void, MidiError> {
+  const result = sendMIDI(MIDI_STOP);
+  if (result.ok) {
+    addOutput("Sent MIDI STOP", "MIDI_OUT");
+  } else {
     addOutput("No MIDI output selected", "MIDI_ERROR");
-    return;
   }
-
-  sendMIDIMessage(MIDI_STOP);
-  addOutput("Sent MIDI STOP", "MIDI_OUT");
+  return result;
 }
 
 /**
  * Send MIDI Clock message (0xF8)
+ * Note: No logging for clock messages (too frequent)
  */
 export function sendMIDIClock(): void {
-  sendMIDIMessage(MIDI_CLOCK);
+  sendMIDI(MIDI_CLOCK);
 }
 
 /**

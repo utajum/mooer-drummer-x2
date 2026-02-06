@@ -1,0 +1,132 @@
+---
+// Playback Bar: Transport controls including play/stop, tempo knob, beat position, and progress
+---
+
+<div class="playback-bar disabled" id="playbackBar">
+  <!-- Play/Stop Button -->
+  <button id="playPauseBtn" class="btn-play" disabled>&#9654; PLAY</button>
+
+  <!-- Tempo Control -->
+  <div class="tempo-control" id="tempoControl">
+    <div class="tempo-knob-container">
+      <svg class="tempo-knob" id="tempoKnob" viewBox="0 0 100 100">
+        <circle class="knob-track" cx="50" cy="50" r="45"></circle>
+        <g class="knob-ticks">
+          <line
+            class="knob-tick major"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="14"
+            transform="rotate(-135 50 50)"></line>
+          <line
+            class="knob-tick major"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="14"
+            transform="rotate(0 50 50)"></line>
+          <line
+            class="knob-tick major"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="14"
+            transform="rotate(135 50 50)"></line>
+          <line
+            class="knob-tick"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="12"
+            transform="rotate(-108 50 50)"></line>
+          <line
+            class="knob-tick"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="12"
+            transform="rotate(-81 50 50)"></line>
+          <line
+            class="knob-tick"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="12"
+            transform="rotate(-54 50 50)"></line>
+          <line
+            class="knob-tick"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="12"
+            transform="rotate(-27 50 50)"></line>
+          <line
+            class="knob-tick"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="12"
+            transform="rotate(27 50 50)"></line>
+          <line
+            class="knob-tick"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="12"
+            transform="rotate(54 50 50)"></line>
+          <line
+            class="knob-tick"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="12"
+            transform="rotate(81 50 50)"></line>
+          <line
+            class="knob-tick"
+            x1="50"
+            y1="8"
+            x2="50"
+            y2="12"
+            transform="rotate(108 50 50)"></line>
+        </g>
+        <circle class="knob-inner" cx="50" cy="50" r="35"></circle>
+        <g class="knob-indicator-group">
+          <line class="knob-indicator" x1="50" y1="50" x2="50" y2="22"></line>
+        </g>
+        <circle class="knob-center" cx="50" cy="50" r="4"></circle>
+      </svg>
+    </div>
+    <div class="tempo-adjust">
+      <button class="btn-tempo-adjust" id="tempoDownBtn" disabled>-</button>
+      <div class="tempo-value" id="tempoDisplay">---</div>
+      <button class="btn-tempo-adjust" id="tempoUpBtn" disabled>+</button>
+    </div>
+    <button class="btn-tap" id="tapTempoBtn" disabled>TAP</button>
+  </div>
+
+  <!-- Beat Position & Progress -->
+  <div class="beat-position-group">
+    <div class="beat-display">
+      <span id="frame" class="beat-number">-</span>
+      <span class="beat-separator">/</span>
+      <span id="maxBeat" class="beat-max">-</span>
+    </div>
+    <div class="progress-container">
+      <div class="progress-bar-fill" id="progressBar" style="width: 0%;"></div>
+      <span class="progress-percentage" id="progressPercent">0%</span>
+    </div>
+  </div>
+
+  <!-- Time Signature -->
+  <div class="playback-info-group">
+    <span class="playback-info-label">Time Sig</span>
+    <span class="playback-info-value" id="timeSig">-</span>
+  </div>
+
+  <!-- Bar Length -->
+  <div class="playback-info-group">
+    <span class="playback-info-label">Bars</span>
+    <span class="playback-info-value" id="barLength">-</span>
+  </div>
+</div>

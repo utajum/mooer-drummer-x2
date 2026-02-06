@@ -22,12 +22,27 @@ import {
   NUM_BANKS,
   NUM_SLOTS,
 } from "./constants";
-import {
-  syncDrummerToMidiOut,
-  sendMIDISongPosition,
-} from "../midi/midiClock";
+import { syncDrummerToMidiOut, sendMIDISongPosition } from "../midi/midiClock";
 
 import type { DeviceStateSnapshot } from "../../stores/deviceStore";
+
+// Re-export the pure parser for use in other modules
+export {
+  parsePacket,
+  hasValidHeader,
+  getPacketType,
+  isPacketType,
+  isDeviceInfo,
+  isStatus,
+  isBpmChange,
+  isGenrePattern,
+  isBankSlot,
+  isSlotGrid,
+  isTempoMode,
+  isUnknown,
+} from "./parser";
+
+export type { ParsedPacket, SlotRecord } from "../types";
 
 // Buffer for accumulating Type 0x69 slot grid data across multiple packets
 let slotGridDataBuffer: number[] = [];
@@ -262,10 +277,7 @@ function handleStatusPacket(packet: Uint8Array): void {
 /**
  * Handle Mode 0x96: BPM change
  */
-function handleBpmChange(
-  packet: Uint8Array,
-  state: DeviceStateSnapshot
-): void {
+function handleBpmChange(packet: Uint8Array, state: DeviceStateSnapshot): void {
   const bpmLo = packet[5];
   const bpmHi = packet[6];
   const bpm = bpmLo + bpmHi * 256;
@@ -606,5 +618,3 @@ function parseAndStoreSlotGrid(data: number[]): void {
     deviceStore.getState().setEnumerationProgress(slots.length);
   }
 }
-
-

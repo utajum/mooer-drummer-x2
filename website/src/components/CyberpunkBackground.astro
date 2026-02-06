@@ -1,0 +1,56 @@
+---
+// Cyberpunk Background: Wireframe mountains, horizon glow, perspective grid, and scanlines
+---
+
+<!-- Cyberpunk Background -->
+<div class="cyberpunk-bg">
+  <!-- Wireframe Mountains -->
+  <div class="mountains">
+    <svg
+      viewBox="0 0 1920 300"
+      preserveAspectRatio="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <!-- Background mountain layer (furthest) -->
+      <polyline
+        fill="none"
+        stroke="#4a1f7a"
+        stroke-width="1"
+        points="0,280 120,220 200,250 320,180 400,210 520,140 640,190 720,150 840,200 920,120 1040,180 1120,140 1240,200 1320,160 1440,220 1520,170 1640,230 1720,190 1840,240 1920,200"
+      ></polyline>
+      <!-- Middle mountain layer -->
+      <polyline
+        fill="none"
+        stroke="#7b2cbf"
+        stroke-width="1.5"
+        points="0,290 80,250 160,270 280,200 360,240 480,160 560,200 680,130 760,180 880,100 960,160 1080,90 1160,150 1280,110 1360,170 1480,120 1560,180 1680,140 1760,200 1880,160 1920,190"
+      ></polyline>
+      <!-- Foreground mountain layer (closest) -->
+      <polyline
+        fill="none"
+        stroke="#9d4edd"
+        stroke-width="2"
+        points="0,300 100,260 180,280 300,210 380,250 500,170 600,220 700,150 800,200 900,120 1000,180 1100,100 1200,160 1300,90 1400,150 1500,110 1600,180 1700,130 1800,190 1920,160"
+      ></polyline>
+      <!-- Peak highlights -->
+      <polyline
+        fill="none"
+        stroke="#c77dff"
+        stroke-width="1"
+        opacity="0.6"
+        points="500,170 600,220 700,150 800,200 900,120 1000,180 1100,100 1200,160 1300,90 1400,150"
+      ></polyline>
+    </svg>
+  </div>
+
+  <!-- Horizon Glow -->
+  <div class="horizon-glow"></div>
+
+  <!-- Perspective Grid -->
+  <div class="grid-container">
+    <div class="grid"></div>
+  </div>
+</div>
+
+<!-- Scanlines Overlay -->
+<div class="scanlines"></div>

@@ -1,0 +1,34 @@
+---
+// MIDI Output Card: MIDI device selection and connection status
+---
+
+<div class="status-card midi-card">
+  <h2>MIDI Output</h2>
+  <div class="status-items-container">
+    <div class="status-item">
+      <div class="status-label">Device:</div>
+      <div class="status-value midi-select-container">
+        <select id="midiOutputSelect">
+          <option value="">-- Select --</option>
+        </select>
+      </div>
+    </div>
+    <div class="status-item">
+      <div class="status-label">Status:</div>
+      <div class="status-value midi-disconnected" id="midiStatus">
+        Not Connected
+      </div>
+    </div>
+    <div class="status-item">
+      <div class="status-label">Sync:</div>
+      <div class="status-value" id="midiSyncStatus">Idle</div>
+    </div>
+    <div class="status-item">
+      <div class="status-label">BPM:</div>
+      <div class="status-value" id="midiBpm">-</div>
+    </div>
+  </div>
+  <div class="card-buttons">
+    <button class="btn-primary" id="midiConnectBtn">Connect</button>
+  </div>
+</div>

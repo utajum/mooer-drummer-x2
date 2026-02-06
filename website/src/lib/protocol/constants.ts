@@ -1,11 +1,47 @@
 // MOOER DRUMMER X2 - Device Configuration and Constants
 // Ported from pedal2web/config.js
 
+// Re-export core types for convenience
+export type {
+  BankIndex,
+  SlotIndex,
+  GenreIndex,
+  PatternIndex,
+  Bpm,
+  BarLength,
+  BeatPosition,
+  ParsedPacket,
+  SlotRecord,
+  DeviceError,
+  MidiError,
+  Result,
+} from "../types";
+
+export {
+  bankIndex,
+  slotIndex,
+  genreIndex,
+  patternIndex,
+  bpm,
+  barLength,
+  beatPosition,
+  unsafe,
+  Ok,
+  Err,
+  unwrap,
+  unwrapOr,
+  deviceError,
+  midiError,
+} from "../types";
+
 // USB Device identifiers
 export const DRUMMER_X2 = {
   vendorId: 0x0483, // STMicroelectronics
   productId: 0x5703,
 } as const;
+
+// Protocol magic header
+export const MAGIC_HEADER = [0xaa, 0x55] as const;
 
 // Bar length encoding (upper 2 bits of byte 8)
 // Index 0 = 0b00, Index 1 = 0b01, etc.
@@ -46,14 +82,53 @@ export const MIDI_SONG_POSITION = 0xf2; // Song Position Pointer (SPP)
 // MIDI Clock pulses per quarter note
 export const PPQ = 24;
 
-// Protocol state bytes (responses from device)
-export const STATE_STOPPED = 0x92;
-export const STATE_RUNNING = 0x95;
-export const STATE_BPM_CHANGE = 0x96;
-export const STATE_GENRE_PATTERN = 0x93;
-export const STATE_BANK_CHANGE = 0x91;
-export const STATE_TIME_SIG_CONFIRM = 0x94; // Time signature confirmation (byte5=num, byte6=den)
-export const STATE_BAR_LENGTH_CONFIRM = 0x97; // Bar length confirmation (byte5=bar_code)
+// =============================================================================
+// PACKET TYPE BYTES (byte 2 of every packet)
+// =============================================================================
+export const PacketType = {
+  /** Host -> Device: Initial connection request */
+  ConnectRequest: 0x01,
+  /** Bidirectional: Status packets (state, beat position) */
+  Status: 0x02,
+  /** Bidirectional: Settings changes (BPM, genre, bank) */
+  Settings: 0x03,
+  /** Device -> Host: Device info (name, firmware) */
+  DeviceInfo: 0x31,
+  /** Device -> Host: Extended status with full slot grid */
+  ExtendedStatus: 0x69,
+} as const;
+
+export type PacketType = (typeof PacketType)[keyof typeof PacketType];
+
+// =============================================================================
+// MODE BYTES (byte 4 of Type 0x02/0x03 packets)
+// =============================================================================
+export const ModeCode = {
+  // Status modes (Type 0x02)
+  StateRequest: 0x90,
+  Stopped: 0x92,
+  Running: 0x95,
+  TempoModeStatus: 0x9a,
+  ExtendedStatusMode: 0x98,
+
+  // Settings modes (Type 0x03)
+  BankSlot: 0x91,
+  GenrePattern: 0x93,
+  TimeSigConfirm: 0x94,
+  BpmChange: 0x96,
+  BarLengthConfirm: 0x97,
+} as const;
+
+export type ModeCode = (typeof ModeCode)[keyof typeof ModeCode];
+
+// Legacy aliases for backward compatibility
+export const STATE_STOPPED = ModeCode.Stopped;
+export const STATE_RUNNING = ModeCode.Running;
+export const STATE_BPM_CHANGE = ModeCode.BpmChange;
+export const STATE_GENRE_PATTERN = ModeCode.GenrePattern;
+export const STATE_BANK_CHANGE = ModeCode.BankSlot;
+export const STATE_TIME_SIG_CONFIRM = ModeCode.TimeSigConfirm;
+export const STATE_BAR_LENGTH_CONFIRM = ModeCode.BarLengthConfirm;
 
 // Beat position resolution (subdivisions per beat)
 // Formula: maxBeatPosition = barLength × beatsPerBar × BEAT_RESOLUTION
@@ -61,12 +136,13 @@ export const STATE_BAR_LENGTH_CONFIRM = 0x97; // Bar length confirmation (byte5=
 export const BEAT_RESOLUTION = 3;
 
 // Command modes (for sending to device)
-export const CMD_MODE_BANK_SLOT = 0x91; // Select bank/slot
-export const CMD_MODE_PLAY_STOP = 0x92; // Play/Stop control
-export const CMD_MODE_PATTERN = 0x93; // Change pattern for current slot
-export const CMD_MODE_BPM = 0x96; // Change tempo
+// Note: These reuse ModeCode values - same byte, different direction
+export const CMD_MODE_BANK_SLOT = ModeCode.BankSlot;
+export const CMD_MODE_PLAY_STOP = ModeCode.Stopped; // 0x92 used for play/stop commands
+export const CMD_MODE_PATTERN = ModeCode.GenrePattern;
+export const CMD_MODE_BPM = ModeCode.BpmChange;
 
-// Play/Stop command bytes
+// Play/Stop command bytes (byte 5 when mode is 0x92)
 export const CMD_PLAY = 0x01;
 export const CMD_STOP = 0x00;
 

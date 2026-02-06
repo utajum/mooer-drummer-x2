@@ -3,7 +3,20 @@
 
 import { deviceStore, getDeviceState } from "../../stores/deviceStore";
 import { getMidiState } from "../../stores/midiStore";
-import { MIN_BPM, MAX_BPM } from "../protocol/constants";
+import {
+  MIN_BPM,
+  MAX_BPM,
+  type Result,
+  type DeviceError,
+  Ok,
+  Err,
+  deviceError,
+  type BankIndex,
+  type SlotIndex,
+  type GenreIndex,
+  type PatternIndex,
+  type Bpm,
+} from "../protocol/constants";
 import {
   createConnectPacket,
   createStateRequestPacket,
@@ -20,6 +33,113 @@ import {
 import { addOutput, logError } from "../ui/log";
 import { updateStatus, clearDeviceInfo } from "../ui/statusDisplay";
 import { syncDrummerToMidiOut } from "../midi/midiClock";
+
+// =============================================================================
+// RESULT-BASED API (Recommended)
+// =============================================================================
+// These functions return Result<T, DeviceError> for explicit error handling.
+
+/**
+ * Check if WebHID is supported
+ */
+export function checkWebHIDSupport(): Result<void, DeviceError> {
+  if (!navigator.hid) {
+    return Err(deviceError(
+      "WEBHID_NOT_SUPPORTED",
+      "WebHID API is not supported in this browser"
+    ));
+  }
+  return Ok(undefined);
+}
+
+/**
+ * Get previously permitted HID devices
+ */
+export async function getPermittedDevices(): Promise<Result<HIDDevice[], DeviceError>> {
+  const supported = checkWebHIDSupport();
+  if (!supported.ok) return supported;
+
+  try {
+    const devices = await navigator.hid.getDevices();
+    return Ok(devices);
+  } catch (e) {
+    return Err(deviceError("DEVICE_NOT_FOUND", "Failed to get devices", e));
+  }
+}
+
+/**
+ * Request user to select a HID device via browser picker
+ */
+export async function requestDevice(): Promise<Result<HIDDevice, DeviceError>> {
+  const supported = checkWebHIDSupport();
+  if (!supported.ok) return supported;
+
+  try {
+    const devices = await navigator.hid.requestDevice({ filters: [] });
+    if (devices.length === 0) {
+      return Err(deviceError("NO_DEVICE_SELECTED", "No device was selected"));
+    }
+    return Ok(devices[0]);
+  } catch (e) {
+    const err = e as Error;
+    if (err.name === "NotAllowedError") {
+      return Err(deviceError("PERMISSION_DENIED", "User cancelled device selection"));
+    }
+    return Err(deviceError("DEVICE_NOT_FOUND", "Failed to request device", e));
+  }
+}
+
+/**
+ * Open a HID device connection
+ */
+export async function openDevice(device: HIDDevice): Promise<Result<HIDDevice, DeviceError>> {
+  try {
+    if (!device.opened) {
+      await device.open();
+    }
+    return Ok(device);
+  } catch (e) {
+    return Err(deviceError("DEVICE_OPEN_FAILED", "Failed to open device", e));
+  }
+}
+
+/**
+ * Send a packet to the device
+ */
+export async function sendPacket(
+  device: HIDDevice,
+  packet: Uint8Array
+): Promise<Result<void, DeviceError>> {
+  if (!device.opened) {
+    return Err(deviceError("DEVICE_NOT_CONNECTED", "Device is not open"));
+  }
+
+  try {
+    await device.sendReport(0, packet as BufferSource);
+    return Ok(undefined);
+  } catch (e) {
+    return Err(deviceError("SEND_FAILED", "Failed to send packet", e));
+  }
+}
+
+/**
+ * Get the currently connected device (from store)
+ */
+export function getConnectedDevice(): Result<HIDDevice, DeviceError> {
+  const state = getDeviceState();
+  if (!state.device) {
+    return Err(deviceError("DEVICE_NOT_CONNECTED", "No device connected"));
+  }
+  if (!state.device.opened) {
+    return Err(deviceError("DEVICE_NOT_CONNECTED", "Device is not open"));
+  }
+  return Ok(state.device);
+}
+
+// =============================================================================
+// LEGACY API (Backward Compatible)
+// =============================================================================
+// These functions use the old void/exception pattern for backward compatibility.
 
 /**
  * Update connection button states (connect, disconnect, play/pause)
@@ -193,164 +313,181 @@ export async function disconnectDevice(): Promise<void> {
 /**
  * Send connect request (Type 0x01) to the device
  */
-async function sendConnectRequest(): Promise<void> {
-  const state = getDeviceState();
-  if (!state.device) return;
+async function sendConnectRequest(): Promise<Result<void, DeviceError>> {
+  const deviceResult = getConnectedDevice();
+  if (!deviceResult.ok) return deviceResult;
 
   const packet = createConnectPacket();
-  try {
-    await state.device.sendReport(0, packet as BufferSource);
+  const result = await sendPacket(deviceResult.value, packet);
+
+  if (result.ok) {
     addOutput("Sent CONNECT request (Type 0x01)", "SENT");
-  } catch (error) {
-    logError(error, "Send error");
+  } else {
+    logError(result.error, "Send error");
   }
+
+  return result;
 }
 
 /**
  * Send state request (Type 0x02) to the device
  * Can be called after sending commands to read back actual device state
  */
-export async function sendStateRequest(): Promise<void> {
-  const state = getDeviceState();
-  if (!state.device) return;
+export async function sendStateRequest(): Promise<Result<void, DeviceError>> {
+  const deviceResult = getConnectedDevice();
+  if (!deviceResult.ok) {
+    // Silent fail for backward compatibility
+    return deviceResult;
+  }
 
   const packet = createStateRequestPacket();
-  try {
-    await state.device.sendReport(0, packet as BufferSource);
+  const result = await sendPacket(deviceResult.value, packet);
+
+  if (result.ok) {
     addOutput("Sent STATE request (Type 0x02)", "SENT");
-  } catch (error) {
-    logError(error, "Send error");
+  } else {
+    logError(result.error, "Send error");
   }
+
+  return result;
 }
 
 /**
  * Send bank/slot change command (Type 0x03, Mode 0x91)
- * @param bank - Bank index (0-10)
- * @param slot - Slot index (0-6)
+ * @param bank - Bank index (BankIndex or 0-10)
+ * @param slot - Slot index (SlotIndex or 0-6)
  */
 export async function sendBankSlotChange(
-  bank: number,
-  slot: number
-): Promise<void> {
-  const state = getDeviceState();
-  if (!state.device?.opened) {
+  bank: BankIndex | number,
+  slot: SlotIndex | number
+): Promise<Result<void, DeviceError>> {
+  const deviceResult = getConnectedDevice();
+  if (!deviceResult.ok) {
     addOutput("Device not connected", "ERROR");
-    return;
+    return deviceResult;
   }
 
   const packet = createBankSlotPacket(bank, slot);
-  try {
-    await state.device.sendReport(0, packet as BufferSource);
+  const result = await sendPacket(deviceResult.value, packet);
+
+  if (result.ok) {
     addOutput(
-      `Sent BANK/SLOT change: Bank ${bank + 1}, Slot ${slot + 1}`,
+      `Sent BANK/SLOT change: Bank ${Number(bank) + 1}, Slot ${Number(slot) + 1}`,
       "SENT"
     );
 
     // Wait for device to process, then read actual state back
     await new Promise((resolve) => setTimeout(resolve, 50));
     await sendStateRequest();
-  } catch (error) {
-    logError(error, "Send error");
+  } else {
+    logError(result.error, "Send error");
   }
+
+  return result;
 }
 
 /**
  * Send pattern change command for current slot (Type 0x03, Mode 0x93)
- * @param genre - Genre index (0-10)
- * @param pattern - Pattern index (0-10)
+ * @param genre - Genre index (GenreIndex or 0-10)
+ * @param pattern - Pattern index (PatternIndex or 0-10)
  */
 export async function sendPatternChange(
-  genre: number,
-  pattern: number
-): Promise<void> {
-  const state = getDeviceState();
-  if (!state.device?.opened) {
+  genre: GenreIndex | number,
+  pattern: PatternIndex | number
+): Promise<Result<void, DeviceError>> {
+  const deviceResult = getConnectedDevice();
+  if (!deviceResult.ok) {
     addOutput("Device not connected", "ERROR");
-    return;
+    return deviceResult;
   }
 
   const packet = createGenrePatternPacket(genre, pattern);
-  try {
-    await state.device.sendReport(0, packet as BufferSource);
+  const result = await sendPacket(deviceResult.value, packet);
+
+  if (result.ok) {
     addOutput(
-      `Sent PATTERN change: Genre ${genre}, Pattern ${pattern + 1}`,
+      `Sent PATTERN change: Genre ${genre}, Pattern ${Number(pattern) + 1}`,
       "SENT"
     );
-  } catch (error) {
-    logError(error, "Send error");
+  } else {
+    logError(result.error, "Send error");
   }
+
+  return result;
 }
 
 /**
  * Send BPM change command (Type 0x03, Mode 0x96)
  * Updates store state and sends HID packet to device
- * @param bpm - BPM value (10-360)
+ * @param bpmValue - BPM value (Bpm or 10-360)
  */
-export async function sendBpmChange(bpm: number): Promise<void> {
-  const state = getDeviceState();
-  if (!state.device?.opened) return;
+export async function sendBpmChange(bpmValue: Bpm | number): Promise<Result<void, DeviceError>> {
+  const deviceResult = getConnectedDevice();
+  if (!deviceResult.ok) return deviceResult;
 
-  const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpm)));
+  const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpmValue)));
 
   // Update store immediately for responsive UI
   deviceStore.getState().setTargetBpm(clampedBpm);
 
-  try {
-    // Send BPM change to device using 16-bit little-endian encoding
-    const packet = createBpmPacket(clampedBpm);
-    await state.device.sendReport(0, packet as BufferSource);
+  const packet = createBpmPacket(clampedBpm);
+  const result = await sendPacket(deviceResult.value, packet);
 
-    // Wait for device to process, then request state update so UI reflects actual device state
+  if (result.ok) {
+    // Wait for device to process, then request state update
     await new Promise((resolve) => setTimeout(resolve, 200));
-    const statePacket = createStateRequestPacket();
-    await state.device.sendReport(0, statePacket as BufferSource);
-  } catch (err) {
-    console.error("BPM send error:", err);
+    await sendStateRequest();
+  } else {
+    console.error("BPM send error:", result.error);
   }
+
+  return result;
 }
 
 /**
  * Send play command (Type 0x02, Mode 0x92, Byte5=0x01)
  */
-export async function sendPlayCommand(): Promise<void> {
-  const state = getDeviceState();
-  if (!state.device?.opened) {
+export async function sendPlayCommand(): Promise<Result<void, DeviceError>> {
+  const deviceResult = getConnectedDevice();
+  if (!deviceResult.ok) {
     addOutput("Device not connected", "ERROR");
-    return;
+    return deviceResult;
   }
 
   const packet = createPlayPacket();
-  try {
-    await state.device.sendReport(0, packet as BufferSource);
-    addOutput("Sent PLAY command", "SENT");
+  const result = await sendPacket(deviceResult.value, packet);
 
-    // Update store
+  if (result.ok) {
+    addOutput("Sent PLAY command", "SENT");
     deviceStore.getState().setIsPlaying(true);
-  } catch (error) {
-    logError(error, "Send error");
+  } else {
+    logError(result.error, "Send error");
   }
+
+  return result;
 }
 
 /**
  * Send stop command (Type 0x02, Mode 0x92, Byte5=0x00)
  */
-export async function sendStopCommand(): Promise<void> {
-  const state = getDeviceState();
-  if (!state.device?.opened) {
+export async function sendStopCommand(): Promise<Result<void, DeviceError>> {
+  const deviceResult = getConnectedDevice();
+  if (!deviceResult.ok) {
     addOutput("Device not connected", "ERROR");
-    return;
+    return deviceResult;
   }
 
   const packet = createStopPacket();
-  try {
-    await state.device.sendReport(0, packet as BufferSource);
-    addOutput("Sent STOP command", "SENT");
+  const result = await sendPacket(deviceResult.value, packet);
 
-    // Update store
+  if (result.ok) {
+    addOutput("Sent STOP command", "SENT");
     deviceStore.getState().setIsPlaying(false);
-  } catch (error) {
-    logError(error, "Send error");
+  } else {
+    logError(result.error, "Send error");
   }
+
+  return result;
 }
 
 /**
