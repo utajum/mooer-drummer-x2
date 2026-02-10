@@ -1,12 +1,21 @@
 # MOOER DRUMMER X2 - USB HID Protocol Documentation
 
-**Version**: 1.6  
+**Version**: 1.7  
 **Date**: February 6, 2026  
-**Status**: Reverse-engineered protocol (unofficial) - Fill confirmed hardware-only, SAVE verified!
+**Status**: Reverse-engineered protocol (unofficial) - Preset import/export workflow documented!
 
 ---
 
 ## Changelog
+
+### v1.7 (February 6, 2026)
+- **NEW SECTION**: [Preset Import/Export Protocol](#preset-importexport-protocol) - Complete USB packet workflow for .prt files
+  - Import workflow: Parse XML -> Send slot commands -> SAVE
+  - Export workflow: Request Type 0x69 -> Parse grid -> Generate XML
+  - Detailed packet examples with CRC calculations
+  - Python and TypeScript implementation examples
+  - Timing considerations and error handling
+- **NEW DOCUMENT**: `DRUMMER_X2_PRESET_FORMAT.md` - Complete .prt file format specification
 
 ### v1.6 (February 6, 2026)
 - **DISCOVERY**: Byte 0 in Type `0x69` slot records is a **Slot Modified Flag**, not reserved
@@ -32,8 +41,9 @@
 11. [STATUS Packet Bank Array](#status-packet-bank-array-new-in-v15) ← **NEW in v1.5**
 12. [Byte 8 Lower 6 Bits](#byte-8-lower-6-bits-partial-decoding---new-in-v15) ← **NEW in v1.5**
 13. [Packet Sequence State Machine](#packet-sequence-state-machine-new-in-v15) ← **NEW in v1.5**
-14. [Capture Examples](#capture-examples)
-15. [Tools](#tools)
+14. [Preset Import/Export Protocol](#preset-importexport-protocol) ← **NEW in v1.7**
+15. [Capture Examples](#capture-examples)
+16. [Tools](#tools)
 
 ---
 
@@ -607,8 +617,25 @@ AA 55 03 00 93 02 05 26 C1 09 05 04 04 6E 00 04 00 00 00 04 ...
 | `0x97` | TIMESIG_UPDATE      | Type 0x03        | Time signature updated                   |
 | `0x98` | EXTENDED_STATUS     | Type 0x69        | Extended status mode byte                |
 | `0x9a` | TEMPO_MODE          | Type 0x02        | Tempo mode GET/SET (byte 5: 0=Global, 1=Parts) - same packet for read and write! |
+| `0x9b` | UNKNOWN_9B          | Type 0x02 (req)  | ⚠️ **UNDOCUMENTED** - Found in binary analysis (see below) |
 
 **Note**: Type 0x03 packets often come in sequences (e.g., 0x93 → 0x94 → 0x97 when changing genre).
+
+### Undocumented Mode Bytes (Binary Analysis)
+
+The following mode bytes were discovered via reverse engineering the Windows application but have not been observed in USB captures. Use with caution.
+
+| Value  | Type   | Name                | Status | Description                              |
+|--------|--------|---------------------|--------|------------------------------------------|
+| `0x9b` | `0x02` | UNKNOWN_9B          | ⚠️ Untested | Found at address 0x4320d0 in MooerDrummerX2.exe. Sends fixed param=0x01. Possibly slot change mode or diagnostic. |
+| `0x98` | `0x01` | EXT_STATUS_REQ      | ⚠️ Untested | Found at address 0x432362. May trigger Type 0x69 extended status response. |
+
+**Test Packets** (with pre-calculated CRC):
+```
+Mode 0x9B (param=0x01): AA 55 02 00 9B 01 A7 C6 00... (64 bytes)
+Mode 0x9B (param=0x00): AA 55 02 00 9B 00 86 D6 00... (64 bytes)
+Mode 0x98 request:      AA 55 01 00 98 7E CA 00... (64 bytes)
+```
 
 ---
 
@@ -1149,6 +1176,58 @@ For reliable bar length detection:
 
 ---
 
+## Stop Command Behavior (NEW in v2.0)
+
+The DRUMMER X2 does **not stop instantly** when a STOP command is sent. It finishes playing to the **next internal section boundary** before transitioning to STOPPED state. See `vendor/DRUMMER_X2_STOP_BEHAVIOR.md` for full analysis.
+
+### Summary
+
+- After STOP is sent, the device continues sending RUNNING (`0x95`) status packets with incrementing beat positions
+- The device stops at the **next 24-beat-counter-tick boundary** (for patterns with 100 beats) or at the **end of pattern** (for shorter 62-63 beat patterns)
+- When STOPPED, the first STOPPED packet (`0x92`) always has `beat_pos = 0`
+- Wind-down takes **275ms to 2616ms** depending on where in the pattern STOP was sent
+
+### Stop Prediction Formula
+
+```python
+BEAT_RESOLUTION = 3  # subdivisions per beat
+
+def predict_stop(current_beat, bpm, pattern_length):
+    """Predict wind-down time after STOP command."""
+    section_size = pattern_length if pattern_length <= 75 else 24
+    next_boundary = ((current_beat // section_size) + 1) * section_size
+    distance = next_boundary - current_beat
+    
+    # Look-ahead threshold: if within 3 ticks, device skips to next section
+    if distance <= 3:
+        next_boundary += section_size
+    
+    remaining = next_boundary - current_beat
+    ms_per_tick = 60000.0 / bpm / BEAT_RESOLUTION
+    return remaining * ms_per_tick  # milliseconds
+```
+
+### Look-Ahead Threshold
+
+If STOP arrives within **≤3 ticks** of a section boundary, the device skips to the **next** section. This prevents awkward partial-bar endings.
+
+### Pattern Length Categories
+
+| Category | Beat Range | Section Size | Examples |
+|----------|-----------|-------------|---------|
+| Long (100 beats) | 0-99 | 24 ticks | Most 4/4 patterns, 7/8, 2/4 |
+| Short (62-63 beats) | 0-61 or 0-62 | pattern_length | 3/4, 6/8, Funk Pat-1, Fusion Pat-1 |
+
+Pattern length must be **calibrated empirically** by playing one full cycle — it cannot be reliably computed from the reported `bar_length` field.
+
+### Verified Across
+
+- **5 time signatures**: 4/4, 3/4, 6/8, 7/8, 2/4
+- **11 genres**: Pop, Funk, Blues, Rock, Metal, Jazz, Fusion, Punk, Latin, Country, Reggae
+- **160 total stop/start cycles**
+
+---
+
 ## Packet Sequence State Machine (NEW in v1.5)
 
 Settings changes follow a deterministic sequence:
@@ -1538,6 +1617,420 @@ Offset 34: 03 04 04 6E 00 08 00 07
 
 ---
 
+## Preset Import/Export Protocol
+
+The MOOER Drummer X2 Studio application supports importing and exporting slot configurations via `.prt` preset files. This section documents the USB packet workflow for these operations.
+
+**See Also**: [DRUMMER_X2_PRESET_FORMAT.md](DRUMMER_X2_PRESET_FORMAT.md) for the complete file format specification.
+
+### Overview
+
+| Operation | Direction | Workflow |
+|-----------|-----------|----------|
+| **Import** | File → Device | Parse XML → Send slot commands → SAVE |
+| **Export** | Device → File | Request grid → Parse response → Generate XML |
+
+---
+
+### Import Workflow (.prt → Device)
+
+When importing a preset file, the application:
+
+1. **Parses the XML file** using Qt's QDomDocument
+2. **For each `<ParamInfo>` element**:
+   - Selects the target bank/slot
+   - Sets the genre and pattern
+   - Sets the tempo (BPM)
+3. **Sends SAVE command** to persist changes to flash
+
+#### Packet Sequence for Single Slot Import
+
+```
+Step 1: Select Bank/Slot (Type 0x03, Mode 0x91)
+Step 2: Set Genre/Pattern (Type 0x03, Mode 0x93)
+Step 3: Set BPM (Type 0x03, Mode 0x96)
+Step 4: [Repeat Steps 1-3 for each ParamInfo element]
+Step 5: Save to Flash (Type 0x01, Mode 0x9C)
+```
+
+#### Detailed Packet Examples
+
+**Example Preset**:
+```xml
+<ParamInfo Index="2" Speed="140" Bar="4" Genre="3" Pattern="5" TimeSigM="4" TimeSigD="4"/>
+```
+This represents: Slot 3, Rock genre, Pattern 6, 140 BPM, 4/4 time
+
+**Step 1: Select Bank/Slot**
+
+Select Bank 1 (index 0), Slot 3 (index 2):
+
+```
+CRC input: [0x03, 0x00, 0x91, 0x00, 0x02]
+CRC-16/GENIBUS: 0x3E06
+
+Packet (64 bytes):
+AA 55 03 00 91 00 02 3E 06 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+**Step 2: Set Genre/Pattern**
+
+Set Rock (genre=3), Pattern 6 (pattern=5):
+
+```
+CRC input: [0x03, 0x00, 0x93, 0x03, 0x05]
+CRC-16/GENIBUS: 0x5537
+
+Packet (64 bytes):
+AA 55 03 00 93 03 05 55 37 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+**Step 3: Set BPM**
+
+Set tempo to 140 BPM (0x8C in hex):
+
+```
+CRC input: [0x03, 0x00, 0x96, 0x8C, 0x00]
+CRC-16/GENIBUS: 0x979A
+
+Packet (64 bytes):
+AA 55 03 00 96 8C 00 97 9A 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+**Step 4: Save to Flash**
+
+Persist all changes (fixed packet - no parameters):
+
+```
+CRC input: [0x01, 0x00, 0x9C]
+CRC-16/GENIBUS: 0xFA8A
+
+Packet (64 bytes):
+AA 55 01 00 9C 8A FA 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+#### Multi-Slot Import
+
+For presets with multiple `<ParamInfo>` elements, repeat Steps 1-3 for each slot, then send a single SAVE at the end:
+
+```
+Slot 1: SELECT → GENRE/PATTERN → BPM
+Slot 2: SELECT → GENRE/PATTERN → BPM
+Slot 3: SELECT → GENRE/PATTERN → BPM
+...
+SAVE (once at end)
+```
+
+#### Expected Device Responses
+
+After each command, the device sends confirmation packets:
+
+| Command Sent | Device Response |
+|--------------|-----------------|
+| Bank/Slot (0x91) | Type 0x03, Mode 0x91 echo |
+| Genre/Pattern (0x93) | Type 0x03, Mode 0x93 + 0x94 (time sig) + 0x97 (bar) |
+| BPM (0x96) | Type 0x03, Mode 0x96 echo |
+| SAVE (0x9C) | Type 0x03, Mode 0x9C confirmation |
+
+---
+
+### Export Workflow (Device → .prt)
+
+When exporting a preset, the application:
+
+1. **Requests full device state** (Type 0x02, Mode 0x90)
+2. **Receives the 77-slot grid** (Type 0x69 response)
+3. **Extracts slot data** for the selected slots
+4. **Generates XML** with `<ParamInfo>` elements
+5. **Writes to .prt file**
+
+#### Packet Sequence for Export
+
+```
+Step 1: Send State Request (Type 0x02, Mode 0x90)
+Step 2: Receive Extended Status (Type 0x69)
+Step 3: Parse slot records from Type 0x69 response
+Step 4: Generate XML file
+```
+
+#### Step 1: Send State Request
+
+```
+CRC input: [0x02, 0x00, 0x90, 0x00]
+CRC-16/GENIBUS: 0x0A7C
+
+Packet (64 bytes):
+AA 55 02 00 90 00 0A 7C 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+#### Step 2: Receive Type 0x69 Response
+
+The device responds with a multi-packet response containing all 77 slots:
+
+```
+Header (6 bytes):
+AA 55 69 02 98 78
+      ^^ ^^ ^^ ^^
+      |  |  |  Global BPM (120)
+      |  |  Mode byte (0x98)
+      |  Subtype (0x02)
+      Type (0x69)
+
+Slot Records (77 × 8 bytes = 616 bytes):
+[modified][bar_code][00][genre][pattern][ts_num][ts_den][tempo]
+```
+
+#### Step 3: Parse Slot Records
+
+Each 8-byte slot record contains:
+
+| Byte | Field | Description | Values |
+|------|-------|-------------|--------|
+| 0 | Modified | User modified flag | 0x00=factory, 0x01=user |
+| 1 | Bar Code | Bar length encoding | 0x01=2bar, 0x02=1bar, 0x04=4bar, 0x08=8bar |
+| 2 | Reserved | Always 0x00 | 0x00 |
+| 3 | Genre | Genre index | 0-10 |
+| 4 | Pattern | Pattern index | 0-10 |
+| 5 | TimeSig Num | Numerator | 3, 4, 6, 7 |
+| 6 | TimeSig Denom | Denominator | 4, 8 |
+| 7 | Tempo | BPM | 40-260 |
+
+**Slot Index Formula**:
+```
+Record Index = (Bank × 7) + Slot    (0-indexed)
+
+Example: Bank 2, Slot 4 → Record 10 = (1 × 7) + 3
+```
+
+#### Step 4: Generate XML
+
+Convert parsed slot data to `.prt` format:
+
+```python
+def export_slot_to_xml(slot_record, slot_index):
+    bar_codes = {0x01: 2, 0x02: 1, 0x04: 4, 0x08: 8}
+    
+    return f'''<ParamInfo Index="{slot_index}" \
+Speed="{slot_record[7]}" \
+Bar="{bar_codes.get(slot_record[1], 4)}" \
+Genre="{slot_record[3]}" \
+Pattern="{slot_record[4]}" \
+TimeSigM="{slot_record[5]}" \
+TimeSigD="{slot_record[6]}"/>'''
+```
+
+---
+
+### Implementation Examples
+
+#### Python - Import Preset
+
+```python
+import struct
+
+def import_preset(device, preset_file: str, target_bank: int = 0):
+    """Import a .prt file to the device."""
+    slots = read_preset(preset_file)  # From DRUMMER_X2_PRESET_FORMAT.md
+    
+    for slot in slots:
+        # Step 1: Select bank/slot
+        send_bank_slot(device, target_bank, slot.index)
+        time.sleep(0.05)  # 50ms delay between commands
+        
+        # Step 2: Set genre/pattern
+        send_genre_pattern(device, slot.genre, slot.pattern)
+        time.sleep(0.05)
+        
+        # Step 3: Set BPM
+        send_bpm(device, slot.speed)
+        time.sleep(0.05)
+    
+    # Step 4: Save all changes
+    send_save(device)
+
+def send_bank_slot(device, bank: int, slot: int):
+    """Send bank/slot selection command."""
+    crc_data = [0x03, 0x00, 0x91, bank, slot]
+    crc = crc16_genibus(crc_data)
+    
+    packet = bytearray(64)
+    packet[0:2] = [0xAA, 0x55]
+    packet[2:7] = crc_data
+    packet[7:9] = [(crc >> 8) & 0xFF, crc & 0xFF]
+    
+    device.write(packet)
+
+def send_genre_pattern(device, genre: int, pattern: int):
+    """Send genre/pattern command."""
+    crc_data = [0x03, 0x00, 0x93, genre, pattern]
+    crc = crc16_genibus(crc_data)
+    
+    packet = bytearray(64)
+    packet[0:2] = [0xAA, 0x55]
+    packet[2:7] = crc_data
+    packet[7:9] = [(crc >> 8) & 0xFF, crc & 0xFF]
+    
+    device.write(packet)
+
+def send_bpm(device, bpm: int):
+    """Send BPM change command."""
+    bpm_lo = bpm & 0xFF
+    bpm_hi = (bpm >> 8) & 0xFF
+    crc_data = [0x03, 0x00, 0x96, bpm_lo, bpm_hi]
+    crc = crc16_genibus(crc_data)
+    
+    packet = bytearray(64)
+    packet[0:2] = [0xAA, 0x55]
+    packet[2:7] = crc_data
+    packet[7:9] = [(crc >> 8) & 0xFF, crc & 0xFF]
+    
+    device.write(packet)
+
+def send_save(device):
+    """Send SAVE command (fixed packet)."""
+    packet = bytearray(64)
+    packet[0:7] = [0xAA, 0x55, 0x01, 0x00, 0x9C, 0x8A, 0xFA]
+    device.write(packet)
+```
+
+#### Python - Export Preset
+
+```python
+def export_preset(device, bank: int, output_file: str):
+    """Export a bank to a .prt file."""
+    # Step 1: Request full state
+    request = bytearray(64)
+    request[0:8] = [0xAA, 0x55, 0x02, 0x00, 0x90, 0x00, 0x0A, 0x7C]
+    device.write(request)
+    
+    # Step 2: Read Type 0x69 response (may span multiple packets)
+    response = read_type_69_response(device)
+    
+    # Step 3: Parse slot records for target bank
+    slots = []
+    bar_codes = {0x01: 2, 0x02: 1, 0x04: 4, 0x08: 8}
+    
+    for slot_idx in range(7):
+        record_idx = (bank * 7) + slot_idx
+        offset = 6 + (record_idx * 8)  # 6-byte header
+        rec = response[offset:offset + 8]
+        
+        slots.append(PresetSlot(
+            index=slot_idx,
+            speed=rec[7],
+            bar=bar_codes.get(rec[1], 4),
+            genre=rec[3],
+            pattern=rec[4],
+            time_sig_m=rec[5],
+            time_sig_d=rec[6],
+        ))
+    
+    # Step 4: Write .prt file
+    write_preset(output_file, slots)
+```
+
+#### TypeScript - Import Preset
+
+```typescript
+async function importPreset(device: HIDDevice, presetXml: string, targetBank: number = 0): Promise<void> {
+  const slots = parsePreset(presetXml);
+  
+  for (const slot of slots) {
+    // Select bank/slot
+    await sendBankSlot(device, targetBank, slot.index);
+    await delay(50);
+    
+    // Set genre/pattern
+    await sendGenrePattern(device, slot.genre, slot.pattern);
+    await delay(50);
+    
+    // Set BPM
+    await sendBPM(device, slot.speed);
+    await delay(50);
+  }
+  
+  // Save all changes
+  await sendSave(device);
+}
+
+function buildPacket(crcData: number[]): Uint8Array {
+  const crc = calculateCRC16(crcData);
+  const packet = new Uint8Array(64);
+  packet[0] = 0xAA;
+  packet[1] = 0x55;
+  packet.set(crcData, 2);
+  packet[2 + crcData.length] = (crc >> 8) & 0xFF;
+  packet[2 + crcData.length + 1] = crc & 0xFF;
+  return packet;
+}
+
+async function sendBankSlot(device: HIDDevice, bank: number, slot: number): Promise<void> {
+  const packet = buildPacket([0x03, 0x00, 0x91, bank, slot]);
+  await device.sendReport(0, packet);
+}
+
+async function sendGenrePattern(device: HIDDevice, genre: number, pattern: number): Promise<void> {
+  const packet = buildPacket([0x03, 0x00, 0x93, genre, pattern]);
+  await device.sendReport(0, packet);
+}
+
+async function sendBPM(device: HIDDevice, bpm: number): Promise<void> {
+  const bpmLo = bpm & 0xFF;
+  const bpmHi = (bpm >> 8) & 0xFF;
+  const packet = buildPacket([0x03, 0x00, 0x96, bpmLo, bpmHi]);
+  await device.sendReport(0, packet);
+}
+
+async function sendSave(device: HIDDevice): Promise<void> {
+  const packet = new Uint8Array(64);
+  packet.set([0xAA, 0x55, 0x01, 0x00, 0x9C, 0x8A, 0xFA]);
+  await device.sendReport(0, packet);
+}
+```
+
+---
+
+### Timing Considerations
+
+| Operation | Recommended Delay |
+|-----------|------------------|
+| Between slot commands | 50ms minimum |
+| After genre/pattern change | 50ms (wait for 0x94/0x97 confirmations) |
+| Before SAVE command | 100ms (ensure all changes buffered) |
+| After SAVE command | 500ms (flash write time) |
+
+### Error Handling
+
+1. **Invalid CRC**: Device silently ignores packets with invalid CRC
+2. **Out-of-range values**: Device clamps to valid range (no error response)
+3. **Save failure**: Device may not confirm SAVE if flash is busy
+4. **Timeout**: Implement 1-second timeout for response packets
+
+### Notes on Bar Length
+
+The Bar attribute in `.prt` files uses human-readable values (1, 2, 4, 8), but **bar length cannot be set independently via USB protocol**. It is determined by the pattern:
+
+- Bar length is **pattern-dependent** (each pattern has a fixed bar length)
+- The `Bar` attribute in presets is for **reference only**
+- When importing, the device uses the pattern's native bar length
+
+---
+
 ## Capture Examples
 
 ### Example 1: START Event
@@ -1884,6 +2377,6 @@ This documentation is the result of independent reverse engineering for interope
 
 ---
 
-**Document Version**: 1.5  
-**Last Updated**: February 5, 2026  
-**Status**: Fill button confirmed hardware-only, SAVE command verified working, byte 8 analysis complete!
+**Document Version**: 1.7  
+**Last Updated**: February 6, 2026  
+**Status**: Preset import/export protocol fully documented, .prt file format specified!
