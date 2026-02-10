@@ -23,10 +23,12 @@
 | Type | Mode | Dir | Name | Purpose |
 |------|------|:---:|------|---------|
 | `0x01` | — | H→D | CONNECT | Initialize connection, get device info |
+| `0x01` | `0x98` | H→D | EXT_REQ | ⚠️ Extended status request (untested) |
 | `0x01` | `0x9C` | H→D | SAVE | Persist all pending settings to flash |
 | `0x02` | — | D→H | STATUS | Running state, beat position, current slot |
 | `0x02` | `0x90` | H→D | STATE_REQ | Request full state dump |
 | `0x02` | `0x9A` | ↔ | TEMPO_MODE | Get/Set Global or Parts tempo mode |
+| `0x02` | `0x9B` | H→D | UNKNOWN | ⚠️ Undocumented - found in binary (see below) |
 | `0x03` | `0x91` | ↔ | BANK_SLOT | Change or confirm bank/slot selection |
 | `0x03` | `0x93` | ↔ | GENRE_PAT | Change or confirm genre/pattern |
 | `0x03` | `0x94` | D→H | TIMESIG | Time signature confirmation |
@@ -36,6 +38,24 @@
 | `0x69` | `0x98` | D→H | GRID | Complete 77-slot grid (11 banks × 7 slots) |
 
 **Direction Key**: H→D = Host to Device, D→H = Device to Host, ↔ = Bidirectional
+
+### ⚠️ Undocumented Commands (Binary Analysis)
+
+These commands were discovered via reverse engineering `MooerDrummerX2.exe` but have NOT been observed in USB traffic captures. They exist in the application binary but may be unused or for specific features not captured.
+
+| Type | Mode | Dir | Name | Binary Addr | Notes |
+|------|------|:---:|------|-------------|-------|
+| `0x02` | `0x9B` | H→D | UNKNOWN_9B | 0x4320d0 | Fixed param=0x01. Possibly slot change mode toggle? |
+| `0x01` | `0x98` | H→D | EXT_REQ | 0x432362 | May trigger Type 0x69 extended status response |
+
+**Pre-calculated Test Packets**:
+```
+Type 0x02 Mode 0x9B (param=0x01): AA 55 02 00 9B 01 A7 C6 00... (CRC=0xC6A7)
+Type 0x02 Mode 0x9B (param=0x00): AA 55 02 00 9B 00 86 D6 00... (CRC=0xD686)
+Type 0x01 Mode 0x98:              AA 55 01 00 98 7E CA 00... (CRC=0xCA7E)
+```
+
+**Note**: These require device testing to confirm purpose. Not found in any USB captures.
 
 ---
 

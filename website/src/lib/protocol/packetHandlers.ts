@@ -168,10 +168,12 @@ function handleInitialState(stateByte: number): void {
  * Handle state changes after connection is complete
  * Returns true if the packet should be ignored (stale packet)
  * 
- * HYBRID APPROACH:
- * - STOPPED: Clear everything only on REAL stop (no pending slot)
- * - RUNNING: Set playing/progress to selected slot only on fresh start
- * - During transitions: ignore STOP/START cycles, let local timer handle the switch
+ * BEAT-JUMP APPROACH:
+ * - STOPPED: If pending slot exists, this is a Bank/Slot (0x91) stop-start cycle — 
+ *   don't clear, wait for RUNNING to resume and beat-jump to complete transition
+ * - STOPPED: If no pending slot, this is a real stop — clear everything
+ * - RUNNING: If pending slot exists (resuming after 0x91 stop), let beat-jump handle it
+ * - RUNNING: If no pending slot, this is a fresh start — set playing/progress to selected slot
  */
 function handleStateChange(stateByte: number, beatPos: number): boolean {
   const state = getDeviceState();
@@ -180,20 +182,19 @@ function handleStateChange(stateByte: number, beatPos: number): boolean {
   if (stateByte === STATE_STOPPED && state.currentState === "RUNNING") {
     deviceStore.getState().setState("STOPPED");
     
-    // If there's a transition in progress (pending slot), don't clear anything
-    // The transition timer will handle the switch
-    if (state.transitionStartTime !== null) {
-      console.log(`[Progress] STOP during transition - ignoring`);
+    // If there's a pending slot, this STOP is from a Bank/Slot (0x91) change
+    // Don't clear anything — device will auto-resume and beat-jump will complete the transition
+    if (state.pendingPlayingBank !== null && state.pendingPlayingSlot !== null) {
+      console.log(`[Progress] STOP with pending slot (0x91 transition) - waiting for resume`);
       syncDrummerToMidiOut();
       return false;
     }
     
-    // Real stop (no transition) - clear everything
+    // Real stop (no pending slot) - clear everything
     console.log(`[Progress] Real stop - clearing all`);
     deviceStore.getState().setPlayingBankSlot(null, null);
     deviceStore.getState().clearPendingPlayingBankSlot();
     deviceStore.getState().clearProgress();
-    deviceStore.getState().cancelTransition();
     
     syncDrummerToMidiOut();
     return false;
@@ -207,15 +208,15 @@ function handleStateChange(stateByte: number, beatPos: number): boolean {
     if (isReallyPlaying) {
       deviceStore.getState().setState("RUNNING");
 
-      // If there's a transition in progress, don't change anything
-      // The transition timer will handle the switch
-      if (state.transitionStartTime !== null) {
-        console.log(`[Progress] START during transition - ignoring`);
+      // If there's a pending slot, this is the resume after a 0x91 stop-start cycle
+      // Don't change playing/progress — beat-jump detection will complete the transition
+      if (state.pendingPlayingBank !== null && state.pendingPlayingSlot !== null) {
+        console.log(`[Progress] Resume with pending slot (0x91 transition) - waiting for beat-jump`);
         syncDrummerToMidiOut();
         return false;
       }
       
-      // Fresh play start (no transition)
+      // Fresh play start (no pending slot)
       // Set playing and progress to the selected slot
       const playBank = state.selectedBank ?? state.currentBank;
       const playSlot = state.selectedSlot ?? state.currentSlot ?? 0;
@@ -239,18 +240,26 @@ function handleStateChange(stateByte: number, beatPos: number): boolean {
 /**
  * Handle beat position update
  * 
- * HYBRID APPROACH:
+ * BEAT-JUMP TRANSITION APPROACH:
  * - During normal playback: update progress based on beat position
- * - During transitions: IGNORE beat position for progress, use local timer instead
- * - The transition timer (in transportPanel.ts) handles advancing progress and switching slots
+ * - When beat counter jumps back (prevBeat > 10, beatPos < 5) AND pending slot exists:
+ *   → complete transition (switch playing+progress to pending slot)
+ * - This works for both Genre/Pattern (0x93) seamless changes and Bank/Slot (0x91) stop-start changes
  */
 function handleBeatPositionUpdate(beatPos: number): void {
   const state = getDeviceState();
   const midiState = getMidiState();
   const prevBeatPos = state.beatPosition;
 
-  // Detect beat position discontinuity for MIDI sync purposes only
-  const beatJumpedBack = prevBeatPos !== null && prevBeatPos > 5 && beatPos < 5;
+  // Detect beat position discontinuity (pattern loop / transition boundary)
+  const beatJumpedBack = prevBeatPos !== null && prevBeatPos > 10 && beatPos < 5;
+
+  // If beat jumped back AND there's a pending slot, complete the transition
+  // This is the primary mechanism for detecting that the device has switched to the new pattern
+  if (beatJumpedBack && state.pendingPlayingBank !== null && state.pendingPlayingSlot !== null) {
+    console.log(`[Progress] Beat jump detected (${prevBeatPos} → ${beatPos}) with pending slot — completing transition`);
+    deviceStore.getState().completeTransition();
+  }
 
   // Ensure progress slot is set if we're playing but don't have one
   // This handles edge cases like reconnection while playing
@@ -268,9 +277,7 @@ function handleBeatPositionUpdate(beatPos: number): void {
     );
   }
 
-  // Update beat position in store
-  // NOTE: During transitions (transitionStartTime is set), the store's setBeatPosition
-  // will still update beatPosition but the UI will use local timing for progress display
+  // Update beat position in store (calculates progress percentage)
   deviceStore.getState().setBeatPosition(beatPos);
 
   // Send SPP(0) to resync external MIDI gear on beat jump
@@ -425,7 +432,7 @@ function updateCurrentSlotGenrePattern(
  * SIMPLIFIED APPROACH:
  * - Always update selection immediately (so UI feels responsive)
  * - If playing and different from current progress slot: queue as pending (yellow indicator)
- * - Beat jump detection will handle the actual switch
+ * - Beat-jump detection in handleBeatPositionUpdate() will handle the actual switch
  */
 function handleBankSlotChange(
   packet: Uint8Array,
@@ -443,15 +450,14 @@ function handleBankSlotChange(
   deviceStore.getState().setBankSlot(bank, slot);
 
   // If playing, check if this is a different slot than current progress slot
-  // If so, start a transition: queue as pending and start local timer
+  // If so, queue as pending — beat-jump detection will complete the transition
   if (state.isPlaying) {
     const isDifferentFromProgress =
       bank !== state.progressBank || slot !== state.progressSlot;
 
     if (isDifferentFromProgress) {
-      console.log(`[Progress] Starting transition to Bank ${bank + 1} Slot ${slot + 1}`);
+      console.log(`[Progress] Queuing transition to Bank ${bank + 1} Slot ${slot + 1}`);
       deviceStore.getState().setPendingPlayingBankSlot(bank, slot);
-      deviceStore.getState().startTransition(); // Freeze current progress, start timer
     }
   }
 }

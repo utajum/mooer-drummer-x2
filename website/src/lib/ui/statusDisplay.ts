@@ -50,9 +50,10 @@ export function updateProgressBar(): void {
       setTimeout(() => frameEl.classList.remove("pulse"), 100);
     }
 
-    // Update max beat
-    maxBeatEl.textContent = state.maxBeatPosition
-      ? state.maxBeatPosition.toString()
+    // Update max beat — use pre-seeded progressMaxBeat if available, otherwise global
+    const displayMaxBeat = state.progressMaxBeat > 0 ? state.progressMaxBeat : state.maxBeatPosition;
+    maxBeatEl.textContent = displayMaxBeat
+      ? displayMaxBeat.toString()
       : "-";
 
     // Update progress bar

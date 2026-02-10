@@ -1176,24 +1176,35 @@ For reliable bar length detection:
 
 ---
 
-## Stop Command Behavior (NEW in v2.0)
+## Stop Command Behavior (v2.0) & Pattern Transition Behavior (v3.0)
 
-The DRUMMER X2 does **not stop instantly** when a STOP command is sent. It finishes playing to the **next internal section boundary** before transitioning to STOPPED state. See `vendor/DRUMMER_X2_STOP_BEHAVIOR.md` for full analysis.
+The DRUMMER X2 uses **section-boundary quantization** for both STOP commands and pattern changes. It finishes playing to the **next internal section boundary** before executing the change. See `vendor/DRUMMER_X2_STOP_BEHAVIOR.md` for full analysis.
 
-### Summary
+### Stop Behavior
 
 - After STOP is sent, the device continues sending RUNNING (`0x95`) status packets with incrementing beat positions
 - The device stops at the **next 24-beat-counter-tick boundary** (for patterns with 100 beats) or at the **end of pattern** (for shorter 62-63 beat patterns)
 - When STOPPED, the first STOPPED packet (`0x92`) always has `beat_pos = 0`
 - Wind-down takes **275ms to 2616ms** depending on where in the pattern STOP was sent
 
-### Stop Prediction Formula
+### Pattern Transition Behavior (NEW in v3.0)
+
+When changing patterns during playback (Mode 0x93 genre/pattern change), the device does a **seamless transition** — fundamentally different from STOP:
+
+- **No STOPPED packet** — state stays RUNNING throughout (verified 0/20 transitions)
+- **Beat counter resets seamlessly** at a 24-tick section boundary (100% of 20 transitions)
+- **Settings confirmations arrive instantly** (~1-7ms) but the actual audio change is delayed to the section boundary
+- **Same section boundary rules** as STOP — the device finishes the current 24-tick section before switching
+
+The device effectively **queues** the pattern change internally and executes it at the next musical boundary.
+
+### Prediction Formula (works for both STOP and transitions)
 
 ```python
 BEAT_RESOLUTION = 3  # subdivisions per beat
 
-def predict_stop(current_beat, bpm, pattern_length):
-    """Predict wind-down time after STOP command."""
+def predict_boundary(current_beat, pattern_length):
+    """Predict which beat the device will stop/transition at."""
     section_size = pattern_length if pattern_length <= 75 else 24
     next_boundary = ((current_beat // section_size) + 1) * section_size
     distance = next_boundary - current_beat
@@ -1202,14 +1213,37 @@ def predict_stop(current_beat, bpm, pattern_length):
     if distance <= 3:
         next_boundary += section_size
     
-    remaining = next_boundary - current_beat
+    return next_boundary
+
+def predict_delay_ms(current_beat, bpm, pattern_length):
+    """Predict delay in ms before stop/transition takes effect."""
+    target = predict_boundary(current_beat, pattern_length)
+    remaining = target - current_beat
     ms_per_tick = 60000.0 / bpm / BEAT_RESOLUTION
-    return remaining * ms_per_tick  # milliseconds
+    return remaining * ms_per_tick
 ```
+
+### STOP vs Genre Change vs Bank Change
+
+**CRITICAL**: Genre/pattern changes (0x93) and bank/slot changes (0x91) behave **differently**:
+
+| Aspect | STOP Command | Genre Change (0x93) | Bank Change (0x91) |
+|--------|-------------|--------------------|--------------------|
+| Device state | RUNNING → STOPPED | **Stays RUNNING** | RUNNING → STOPPED → RUNNING |
+| STOPPED packet | Yes | **No** | Yes |
+| Beat counter | Resets to 0 | Resets to 0/1 seamlessly | Resets to 0/1 via STOPPED |
+| Section boundary | 24-tick | 24-tick (old pattern) | 24-tick |
+| Audible gap | Yes | **No (seamless)** | Yes (brief gap) |
+| Settings confirm | None | 1-7ms | 12-23ms |
+| Resume needed | Must send PLAY | Automatic | Automatic |
+
+**For smooth transitions, use Genre/Pattern changes (0x93)** — they avoid the audible gap.
+
+Cross-time-signature transitions use the **old pattern's** section boundaries (confirmed with 4/4↔3/4 testing).
 
 ### Look-Ahead Threshold
 
-If STOP arrives within **≤3 ticks** of a section boundary, the device skips to the **next** section. This prevents awkward partial-bar endings.
+If a command arrives within **≤3 ticks** of a section boundary, the device skips to the **next** section. This prevents awkward partial-bar endings.
 
 ### Pattern Length Categories
 
@@ -1224,7 +1258,7 @@ Pattern length must be **calibrated empirically** by playing one full cycle — 
 
 - **5 time signatures**: 4/4, 3/4, 6/8, 7/8, 2/4
 - **11 genres**: Pop, Funk, Blues, Rock, Metal, Jazz, Fusion, Punk, Latin, Country, Reggae
-- **160 total stop/start cycles**
+- **160 stop/start cycles** + **30 genre transitions** + **10 bank transitions** = 200 total events
 
 ---
 

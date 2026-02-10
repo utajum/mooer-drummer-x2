@@ -8,6 +8,7 @@ import {
   MIN_BPM,
   MAX_BPM,
 } from "../lib/protocol/constants";
+import { getMaxBeat } from "../lib/protocol/patternLengths";
 
 export type DeviceState = "RUNNING" | "STOPPED" | null;
 
@@ -102,22 +103,11 @@ export type DeviceStoreState = {
   pendingPlayingSlot: number | null;
 
   // Progress tracking
-  // progressBank/progressSlot: where progress data is calculated (follows device beat position)
-  // displayProgressBank/displayProgressSlot: where progress bar is DRAWN (stays on old slot during transition)
+  // progressBank/progressSlot: where the progress bar is drawn and tracked
   progressBank: number | null;
   progressSlot: number | null;
   progressValue: number; // 0-100 percentage
-  progressMaxBeat: number; // Max beat position seen for current progress slot
-  
-  // Display progress slot - this is where the progress bar is VISUALLY shown
-  // During transitions, this stays on the OLD slot while progressBank/Slot may change
-  displayProgressBank: number | null;
-  displayProgressSlot: number | null;
-  
-  // Transition state - when pending slot exists, we continue local timer
-  // until progress reaches 100% or times out, then switch display to new slot
-  transitionStartTime: number | null; // Timestamp when transition started (pending slot was set)
-  transitionFrozenProgress: number; // Progress value when transition started (to continue from)
+  progressMaxBeat: number; // Max beat position for current progress slot (pre-seeded from lookup)
 };
 
 export type DeviceStoreActions = {
@@ -190,13 +180,8 @@ export type DeviceStoreActions = {
   setProgressMaxBeat: (maxBeat: number) => void;
   clearProgress: () => void;
   
-  // Display progress (where the progress bar is drawn)
-  setDisplayProgressSlot: (bank: number | null, slot: number | null) => void;
-  
-  // Transition management
-  startTransition: () => void; // Called when pending slot is set - freezes current progress
-  completeTransition: () => void; // Called when progress reaches 100% or timeout - switches to pending slot
-  cancelTransition: () => void; // Called on stop - clears transition state
+  // Transition management (beat-jump detection completes transitions)
+  completeTransition: () => void; // Called when beat jumps back with pending slot — switches playing+progress to pending
 
   // Reset
   reset: () => void;
@@ -261,10 +246,6 @@ const initialState: DeviceStoreState = {
   progressSlot: null,
   progressValue: 0,
   progressMaxBeat: 0,
-  displayProgressBank: null,
-  displayProgressSlot: null,
-  transitionStartTime: null,
-  transitionFrozenProgress: 0,
 };
 
 export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
@@ -303,21 +284,12 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
         let newProgressMaxBeat = state.progressMaxBeat;
         
         if (state.progressBank !== null && state.progressSlot !== null) {
-          // Track max beat position for this slot
+          // Update max beat if the beat counter exceeds our pre-seeded value
+          // (safety net — shouldn't normally happen with correct lookup table)
           newProgressMaxBeat = Math.max(beatPosition, state.progressMaxBeat);
           
-          // Calculate progress percentage
-          // Use slot's max beat if known, otherwise use global max as fallback
-          let effectiveMaxBeat = state.progressMaxBeat;
-          if (effectiveMaxBeat === 0 || effectiveMaxBeat < beatPosition) {
-            // First playback or max not yet established - use global max as fallback
-            effectiveMaxBeat = state.maxBeatPosition > beatPosition 
-              ? state.maxBeatPosition 
-              : newProgressMaxBeat;
-          }
-          
-          // Ensure we have a valid denominator
-          const maxForCalc = effectiveMaxBeat > 0 ? effectiveMaxBeat : 1;
+          // Calculate progress percentage using pre-seeded max
+          const maxForCalc = newProgressMaxBeat > 0 ? newProgressMaxBeat : 1;
           newProgressValue = Math.min(Math.round((beatPosition / maxForCalc) * 100), 100);
         }
         
@@ -487,21 +459,21 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
 
     // Progress tracking
     setProgressSlot: (progressBank, progressSlot) => {
+      // When switching to a new progress slot, pre-seed maxBeat from lookup table
       const state = get();
-      // When switching to a new progress slot, reset max beat
-      // Also update display slot if NOT in transition
-      if (state.transitionStartTime === null) {
-        set({ 
-          progressBank, 
-          progressSlot, 
-          progressMaxBeat: 0,
-          displayProgressBank: progressBank,
-          displayProgressSlot: progressSlot,
-        });
-      } else {
-        // During transition, only update progress tracking, not display
-        set({ progressBank, progressSlot, progressMaxBeat: 0 });
+      let seedMaxBeat = 0;
+      if (progressBank !== null && progressSlot !== null) {
+        const slotInfo = state.slotGrid[progressBank]?.[progressSlot];
+        if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
+          seedMaxBeat = getMaxBeat(slotInfo.genreNum, slotInfo.patternNum);
+        }
       }
+      set({ 
+        progressBank, 
+        progressSlot, 
+        progressMaxBeat: seedMaxBeat,
+        progressValue: 0,
+      });
     },
 
     setProgressValue: (progressValue) => {
@@ -518,55 +490,35 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
         progressSlot: null,
         progressValue: 0,
         progressMaxBeat: 0,
-        displayProgressBank: null,
-        displayProgressSlot: null,
-      });
-    },
-    
-    setDisplayProgressSlot: (displayProgressBank, displayProgressSlot) => {
-      set({ displayProgressBank, displayProgressSlot });
-    },
-
-    // Transition management
-    startTransition: () => {
-      const state = get();
-      // Freeze current progress value and start transition timer
-      set({
-        transitionStartTime: Date.now(),
-        transitionFrozenProgress: state.progressValue,
       });
     },
 
+    // Transition management (beat-jump detection completes transitions)
     completeTransition: () => {
       const state = get();
-      // Switch progress to pending slot
+      // Switch playing + progress to pending slot
       if (state.pendingPlayingBank !== null && state.pendingPlayingSlot !== null) {
         console.log(`[Progress] Completing transition to Bank ${state.pendingPlayingBank + 1} Slot ${state.pendingPlayingSlot + 1}`);
+        // Pre-seed maxBeat for the new slot
+        let seedMaxBeat = 0;
+        const slotInfo = state.slotGrid[state.pendingPlayingBank]?.[state.pendingPlayingSlot];
+        if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
+          seedMaxBeat = getMaxBeat(slotInfo.genreNum, slotInfo.patternNum);
+        }
         set({
           // Move playing indicator to new slot
           playingBank: state.pendingPlayingBank,
           playingSlot: state.pendingPlayingSlot,
-          // Move progress to new slot (both tracking AND display)
+          // Move progress to new slot
           progressBank: state.pendingPlayingBank,
           progressSlot: state.pendingPlayingSlot,
           progressValue: 0,
-          progressMaxBeat: 0,
-          displayProgressBank: state.pendingPlayingBank,
-          displayProgressSlot: state.pendingPlayingSlot,
-          // Clear pending and transition state
+          progressMaxBeat: seedMaxBeat,
+          // Clear pending
           pendingPlayingBank: null,
           pendingPlayingSlot: null,
-          transitionStartTime: null,
-          transitionFrozenProgress: 0,
         });
       }
-    },
-
-    cancelTransition: () => {
-      set({
-        transitionStartTime: null,
-        transitionFrozenProgress: 0,
-      });
     },
 
     reset: () =>
@@ -580,10 +532,6 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
         progressSlot: null,
         progressValue: 0,
         progressMaxBeat: 0,
-        displayProgressBank: null,
-        displayProgressSlot: null,
-        transitionStartTime: null,
-        transitionFrozenProgress: 0,
       }),
   })
 );
