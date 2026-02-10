@@ -1039,6 +1039,47 @@ button:hover::before {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.midi-select-container select {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 10px;
+  padding-right: 28px;
+  background: rgba(0, 0, 0, 0.7);
+  border: 1px solid var(--neon-violet);
+  color: var(--neon-yellow);
+  font-family: "Courier New", monospace;
+  font-size: 11px;
+  font-weight: bold;
+  cursor: pointer;
+  text-shadow: 0 0 3px var(--neon-yellow);
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 12 12'%3E%3Cpath fill='%239d4edd' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  transition: all 0.2s ease;
+}
+
+.midi-select-container select:hover {
+  border-color: var(--neon-cyan);
+  background-color: rgba(157, 78, 221, 0.1);
+  box-shadow: 0 0 8px var(--neon-violet);
+}
+
+.midi-select-container select:focus {
+  outline: none;
+  border-color: var(--neon-cyan);
+  box-shadow: 0 0 10px var(--neon-cyan);
+}
+
+.midi-select-container select option {
+  background: var(--bg-dark);
+  color: #e0e0e0;
+  padding: 6px;
 }
 
 .btn-small {
@@ -1115,36 +1156,7 @@ button:hover::before {
   }
 }
 
-/* MIDI Output Dropdown */
-#midiOutputSelect {
-  min-width: 200px;
-  padding: 6px 10px;
-  background: rgba(0, 0, 0, 0.5);
-  border: 1px solid var(--panel-border);
-  color: var(--neon-yellow);
-  font-family: "Courier New", monospace;
-  font-size: 13px;
-  cursor: pointer;
-  text-shadow:
-    0 0 5px var(--neon-yellow),
-    0 0 10px rgba(249, 240, 2, 0.5);
-}
 
-#midiOutputSelect:hover {
-  border-color: var(--neon-violet);
-  box-shadow: 0 0 5px rgba(157, 78, 221, 0.5);
-}
-
-#midiOutputSelect:focus {
-  outline: none;
-  border-color: var(--neon-cyan);
-  box-shadow: 0 0 10px rgba(0, 255, 255, 0.5);
-}
-
-#midiOutputSelect option {
-  background: var(--bg-dark);
-  color: #e0e0e0;
-}
 
 /* Output Log */
 .output {
@@ -1415,6 +1427,48 @@ button:hover::before {
   border-color: #00ff64;
   opacity: 1;
   box-shadow: 0 0 5px rgba(0, 255, 100, 0.5);
+}
+
+/* Queued Slot (next to play, waiting for current pattern to finish) */
+.slot.queued {
+  border-color: var(--neon-yellow);
+  background: rgba(249, 240, 2, 0.08);
+  box-shadow: 
+    0 0 15px rgba(249, 240, 2, 0.3),
+    inset 0 0 20px rgba(249, 240, 2, 0.05);
+  animation: pulse-queued 1.2s ease-in-out infinite;
+}
+
+.slot.queued::before,
+.slot.queued::after {
+  border-color: var(--neon-yellow);
+  opacity: 1;
+  box-shadow: 0 0 5px rgba(249, 240, 2, 0.5);
+}
+
+@keyframes pulse-queued {
+  0%, 100% {
+    box-shadow: 
+      0 0 15px rgba(249, 240, 2, 0.3),
+      inset 0 0 20px rgba(249, 240, 2, 0.05);
+  }
+  50% {
+    box-shadow: 
+      0 0 25px rgba(249, 240, 2, 0.5),
+      inset 0 0 30px rgba(249, 240, 2, 0.1);
+  }
+}
+
+.slot.queued .slot-number {
+  color: var(--neon-yellow);
+  text-shadow: 0 0 5px var(--neon-yellow);
+}
+
+.slot.queued .slot-pattern {
+  color: var(--neon-yellow);
+  text-shadow: 
+    0 0 5px rgba(249, 240, 2, 0.9),
+    0 0 10px rgba(249, 240, 2, 0.5);
 }
 
 /* Slot Number (top left) */
@@ -2269,6 +2323,69 @@ button:hover::before {
   opacity: 0.3;
   cursor: not-allowed;
   transform: none;
+}
+
+/* Preset Button Base Styles */
+.btn-preset {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 16px;
+  background: transparent;
+  font-family: "Courier New", monospace;
+  font-size: 11px;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  min-width: 80px;
+}
+
+.btn-preset:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Import Button - Blue Theme */
+.btn-import {
+  border: 1px solid var(--neon-blue);
+  color: var(--neon-blue);
+  text-shadow: 0 0 3px var(--neon-blue);
+}
+
+.btn-import:hover:not(:disabled) {
+  background: rgba(5, 217, 232, 0.2);
+  box-shadow: 
+    0 0 8px var(--neon-blue),
+    inset 0 0 6px rgba(5, 217, 232, 0.15);
+}
+
+.btn-import:active:not(:disabled) {
+  box-shadow: 
+    0 0 12px var(--neon-blue),
+    0 0 20px rgba(5, 217, 232, 0.4);
+}
+
+/* Export Button - Green Theme */
+.btn-export {
+  border: 1px solid #00ff64;
+  color: #00ff64;
+  text-shadow: 0 0 3px #00ff64;
+}
+
+.btn-export:hover:not(:disabled) {
+  background: rgba(0, 255, 100, 0.2);
+  box-shadow: 
+    0 0 8px #00ff64,
+    inset 0 0 6px rgba(0, 255, 100, 0.15);
+}
+
+.btn-export:active:not(:disabled) {
+  box-shadow: 
+    0 0 12px #00ff64,
+    0 0 20px rgba(0, 255, 100, 0.4);
 }
 
 /* Responsive - Stack on mobile */

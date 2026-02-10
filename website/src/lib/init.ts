@@ -3,8 +3,14 @@
 
 import { initUISubscriptions } from "./ui/statusDisplay";
 import { addOutput, clearOutput } from "./ui/log";
-import { initMIDI, restoreMIDIDevice } from "./midi/midiConnection";
+import {
+  initMIDI,
+  restoreMIDIDevice,
+  selectMIDIInput,
+  restoreMIDIInputDevice,
+} from "./midi/midiConnection";
 import { onMIDIOutputChange, toggleMIDIConnect } from "./midi/midiClock";
+import { toggleMidiInputMode } from "./midi/midiInput";
 import {
   requestDeviceList,
   scanForDevices,
@@ -21,6 +27,7 @@ import {
   subscribeTempoModeControl,
 } from "./ui/tempoModeControl";
 import { initSlotControl, subscribeSlotControl } from "./ui/slotControl";
+import { initPresetControl, subscribePresetControl } from "./ui/presetControl";
 import { initProtocolLogger } from "./protocol/packetLogger";
 
 // PWA Install handling
@@ -32,6 +39,15 @@ interface BeforeInstallPromptEvent extends Event {
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
 
 /**
+ * Handle MIDI input device selection change
+ */
+function onMIDIInputChange(event: Event): void {
+  const target = event.target as HTMLSelectElement;
+  const deviceId = target.value;
+  selectMIDIInput(deviceId);
+}
+
+/**
  * Bind button click handlers to DOM elements
  */
 function bindButtons(): void {
@@ -40,6 +56,7 @@ function bindButtons(): void {
     scanBtn: () => void scanForDevices(),
     disconnectBtn: () => void disconnectDevice(),
     midiConnectBtn: () => toggleMIDIConnect(),
+    midiInputEnableBtn: () => toggleMidiInputMode(),
     clearLogBtn: () => clearOutput(),
     playPauseBtn: () => handlePlayButtonClick(),
   };
@@ -52,6 +69,11 @@ function bindButtons(): void {
   document
     .getElementById("midiOutputSelect")
     ?.addEventListener("change", onMIDIOutputChange);
+
+  // MIDI input select (change event, not click)
+  document
+    .getElementById("midiInputSelect")
+    ?.addEventListener("change", onMIDIInputChange);
 
   // PWA install button
   const installBtn = document.getElementById("installBtn");
@@ -77,6 +99,9 @@ async function initBrowserApis(): Promise<void> {
   const midiOutputSelect = document.getElementById(
     "midiOutputSelect"
   ) as HTMLSelectElement;
+  const midiInputSelect = document.getElementById(
+    "midiInputSelect"
+  ) as HTMLSelectElement;
 
   // Check WebHID support
   if (navigator.hid) {
@@ -91,12 +116,15 @@ async function initBrowserApis(): Promise<void> {
   if ("requestMIDIAccess" in navigator) {
     const midiReady = await initMIDI();
     if (midiReady) {
-      addOutput("Web MIDI ready. Select a MIDI output device.", "INFO");
+      addOutput("Web MIDI ready. Select MIDI input/output devices.", "INFO");
+      // Restore previously selected devices
       restoreMIDIDevice();
+      restoreMIDIInputDevice();
     }
   } else {
     addOutput("Web MIDI not supported in this browser", "ERROR");
     if (midiOutputSelect) midiOutputSelect.disabled = true;
+    if (midiInputSelect) midiInputSelect.disabled = true;
   }
 }
 
@@ -123,6 +151,9 @@ export async function initApp(): Promise<void> {
 
   initSlotControl();
   subscribeSlotControl();
+
+  initPresetControl();
+  subscribePresetControl();
 
   // Bind DOM event handlers
   bindButtons();

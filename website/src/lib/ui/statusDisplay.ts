@@ -94,13 +94,98 @@ export function updateMIDIStatusUI(): void {
 }
 
 /**
- * Update the MIDI BPM display in UI
+ * Update the MIDI BPM display in UI (output)
  */
 export function updateMIDIBpmDisplay(): void {
   const state = getMidiState();
   const bpmEl = document.getElementById("midiBpm");
   if (bpmEl) {
     bpmEl.textContent = state.currentMidiBpm?.toString() || "-";
+  }
+}
+
+// =============================================================================
+// MIDI INPUT STATUS UI
+// =============================================================================
+
+/**
+ * Update MIDI input status UI elements
+ */
+export function updateMIDIInputStatusUI(): void {
+  const state = getMidiState();
+  const statusEl = document.getElementById("midiInputStatus");
+  const enableBtn = document.getElementById("midiInputEnableBtn");
+
+  if (statusEl) {
+    if (state.midiInputMode === "enabled" && state.isInputRunning) {
+      statusEl.textContent = "Controlling";
+      statusEl.className = "status-value midi-enabled";
+    } else if (state.isInputRunning) {
+      statusEl.textContent = "Receiving";
+      statusEl.className = "status-value midi-receiving";
+    } else if (state.isInputConnected) {
+      statusEl.textContent = "Connected";
+      statusEl.className = "status-value midi-connected";
+    } else {
+      statusEl.textContent = "Not Connected";
+      statusEl.className = "status-value midi-disconnected";
+    }
+  }
+
+  if (enableBtn) {
+    if (state.midiInputMode === "enabled") {
+      enableBtn.textContent = "Disable";
+      enableBtn.classList.add("enabled");
+    } else {
+      enableBtn.textContent = "Enable";
+      enableBtn.classList.remove("enabled");
+    }
+
+    // Disable the button if no input is connected
+    (enableBtn as HTMLButtonElement).disabled = !state.isInputConnected;
+  }
+}
+
+/**
+ * Update the MIDI input BPM display
+ */
+export function updateMIDIInputBpmDisplay(): void {
+  const state = getMidiState();
+  const bpmEl = document.getElementById("midiInputBpm");
+  if (bpmEl) {
+    bpmEl.textContent = state.inputBpm?.toFixed(1) || "-";
+  }
+}
+
+/**
+ * Update the MIDI sync status display
+ * Shows: "Synced", "+1 BPM", "-2 BPM", etc.
+ */
+export function updateSyncStatusDisplay(): void {
+  const state = getMidiState();
+  const syncEl = document.getElementById("midiSyncInputStatus");
+
+  if (!syncEl) return;
+
+  // Not active
+  if (!state.isInputRunning || state.midiInputMode !== "enabled") {
+    syncEl.textContent = "-";
+    syncEl.className = "status-value sync-status sync-idle";
+    return;
+  }
+
+  // Show current sync status
+  const correction = state.syncCorrection;
+
+  if (correction === 0) {
+    // No correction - synced
+    syncEl.textContent = "Synced";
+    syncEl.className = "status-value sync-status sync-locked";
+  } else {
+    // Actively adjusting tempo
+    const sign = correction > 0 ? "+" : "";
+    syncEl.textContent = `${sign}${correction} BPM`;
+    syncEl.className = "status-value sync-status sync-adjusting";
   }
 }
 
@@ -224,7 +309,7 @@ export function initUISubscriptions(): void {
 
   // Subscribe to MIDI store changes
   subscribeMidi((state, prevState) => {
-    // MIDI connection or sync state changed
+    // MIDI OUTPUT: connection or sync state changed
     if (
       state.isConnected !== prevState.isConnected ||
       state.isSyncing !== prevState.isSyncing
@@ -232,9 +317,28 @@ export function initUISubscriptions(): void {
       updateMIDIStatusUI();
     }
 
-    // MIDI BPM changed
+    // MIDI OUTPUT: BPM changed
     if (state.currentMidiBpm !== prevState.currentMidiBpm) {
       updateMIDIBpmDisplay();
+    }
+
+    // MIDI INPUT: connection or mode state changed
+    if (
+      state.isInputConnected !== prevState.isInputConnected ||
+      state.isInputRunning !== prevState.isInputRunning ||
+      state.midiInputMode !== prevState.midiInputMode
+    ) {
+      updateMIDIInputStatusUI();
+    }
+
+    // MIDI INPUT: BPM changed
+    if (state.inputBpm !== prevState.inputBpm) {
+      updateMIDIInputBpmDisplay();
+    }
+
+    // MIDI INPUT: Sync correction changed
+    if (state.syncCorrection !== prevState.syncCorrection) {
+      updateSyncStatusDisplay();
     }
   });
 }

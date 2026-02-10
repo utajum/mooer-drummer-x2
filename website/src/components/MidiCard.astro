@@ -1,0 +1,228 @@
+---
+// MIDI Card: Combined MIDI input and output device selection
+// Left side: MIDI Input (external clock source)
+// Right side: MIDI Output (clock sync output)
+---
+
+<div class="status-card midi-card">
+  <h2>MIDI</h2>
+  <div class="midi-columns">
+    <!-- MIDI INPUT (left column) -->
+    <div class="midi-column midi-input-column">
+      <h3>Input</h3>
+      <div class="status-items-container">
+        <div class="status-item">
+          <div class="status-label">Device:</div>
+          <div class="status-value midi-select-container">
+            <select id="midiInputSelect">
+              <option value="">-- Select --</option>
+            </select>
+          </div>
+        </div>
+        <div class="status-item">
+          <div class="status-label">Status:</div>
+          <div class="status-value midi-disconnected" id="midiInputStatus">
+            Not Connected
+          </div>
+        </div>
+        <div class="status-item">
+          <div class="status-label">BPM:</div>
+          <div class="status-value" id="midiInputBpm">-</div>
+        </div>
+        <div class="status-item">
+          <div class="status-label">Sync:</div>
+          <div class="status-value sync-status" id="midiSyncInputStatus">-</div>
+        </div>
+      </div>
+      <div class="card-buttons">
+        <button class="btn-secondary" id="midiInputEnableBtn">Enable</button>
+      </div>
+    </div>
+
+    <!-- Divider -->
+    <div class="midi-divider"></div>
+
+    <!-- MIDI OUTPUT (right column) -->
+    <div class="midi-column midi-output-column">
+      <h3>Output</h3>
+      <div class="status-items-container">
+        <div class="status-item">
+          <div class="status-label">Device:</div>
+          <div class="status-value midi-select-container">
+            <select id="midiOutputSelect">
+              <option value="">-- Select --</option>
+            </select>
+          </div>
+        </div>
+        <div class="status-item">
+          <div class="status-label">Status:</div>
+          <div class="status-value midi-disconnected" id="midiStatus">
+            Not Connected
+          </div>
+        </div>
+        <div class="status-item">
+          <div class="status-label">Sync:</div>
+          <div class="status-value" id="midiSyncStatus">Idle</div>
+        </div>
+        <div class="status-item">
+          <div class="status-label">BPM:</div>
+          <div class="status-value" id="midiBpm">-</div>
+        </div>
+      </div>
+      <div class="card-buttons">
+        <button class="btn-primary" id="midiConnectBtn">Connect</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  /* Ensure card respects parent grid width */
+  .midi-card {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .midi-card h2 {
+    text-align: center;
+    margin-bottom: 15px;
+  }
+
+  .midi-columns {
+    display: flex;
+    gap: 0;
+    min-width: 0;
+  }
+
+  .midi-column {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Constrain select elements */
+  .midi-column .midi-select-container {
+    min-width: 0;
+    overflow: hidden;
+    width: 100%;
+  }
+
+  .midi-column .midi-select-container select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Column headers - match global status-label style */
+  .midi-column h3 {
+    font-size: 13px;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    margin: 0 0 10px 0;
+    padding-bottom: 5px;
+    border-bottom: 1px solid var(--panel-border);
+    color: var(--neon-cyan);
+    text-shadow: 0 0 5px rgba(0, 255, 255, 0.5);
+  }
+
+  .midi-divider {
+    width: 1px;
+    background: var(--panel-border);
+    margin: 0 12px;
+  }
+
+  .midi-column .status-items-container {
+    flex: 1;
+    min-height: auto;
+    margin-bottom: 0;
+  }
+
+  /* Override status-item grid for tighter MIDI layout */
+  .midi-column .status-item {
+    grid-template-columns: 50px 1fr;
+    gap: 6px;
+  }
+
+  .midi-column .status-label {
+    font-size: 11px;
+  }
+
+  .midi-column .status-value {
+    font-size: 11px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .midi-column .card-buttons {
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+
+  .midi-column .card-buttons button {
+    width: 100%;
+  }
+
+  /* Input status styles */
+  #midiInputStatus.midi-receiving {
+    color: var(--neon-green) !important;
+    text-shadow: 0 0 5px rgba(0, 255, 136, 0.5) !important;
+  }
+
+  #midiInputStatus.midi-enabled {
+    color: var(--neon-green) !important;
+    font-weight: bold;
+    text-shadow: 0 0 5px rgba(0, 255, 136, 0.5) !important;
+  }
+
+  /* Enable button states */
+  #midiInputEnableBtn.enabled {
+    background: var(--neon-green);
+    color: var(--dark-bg);
+    border-color: var(--neon-green);
+    box-shadow: 0 0 10px var(--neon-green), inset 0 0 10px rgba(0, 255, 136, 0.2);
+  }
+
+  #midiInputEnableBtn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* Sync status styles */
+  .sync-status {
+    font-family: monospace;
+  }
+
+  .sync-status.sync-idle {
+    color: var(--text-muted, #888) !important;
+    text-shadow: none !important;
+  }
+
+  .sync-status.sync-locked {
+    color: var(--neon-green) !important;
+    text-shadow: 0 0 5px rgba(0, 255, 136, 0.5) !important;
+  }
+
+  .sync-status.sync-adjusting {
+    color: var(--neon-cyan) !important;
+    text-shadow: 0 0 5px rgba(0, 255, 255, 0.5) !important;
+  }
+
+  /* Responsive: stack columns on narrow screens */
+  @media (max-width: 480px) {
+    .midi-columns {
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .midi-divider {
+      width: 100%;
+      height: 1px;
+      margin: 0;
+    }
+  }
+</style>

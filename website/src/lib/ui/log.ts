@@ -4,6 +4,7 @@
 // Output log types for color coding
 export type OutputType =
   | "INFO"
+  | "WARN"
   | "ERROR"
   | "SUCCESS"
   | "PACKET"
@@ -14,6 +15,7 @@ export type OutputType =
   | "MIDI_INFO"
   | "MIDI_ERROR"
   | "MIDI_OUT"
+  | "MIDI_IN"
   | "MIDI_WARN";
 
 /**

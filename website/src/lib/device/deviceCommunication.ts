@@ -3,6 +3,7 @@
 
 import { deviceStore, getDeviceState } from "../../stores/deviceStore";
 import { getMidiState } from "../../stores/midiStore";
+import { isMidiInputControlling } from "../midi/midiInput";
 import {
   MIN_BPM,
   MAX_BPM,
@@ -420,10 +421,22 @@ export async function sendPatternChange(
  * Send BPM change command (Type 0x03, Mode 0x96)
  * Updates store state and sends HID packet to device
  * @param bpmValue - BPM value (Bpm or 10-360)
+ * @param fromMidiInput - If true, bypasses MIDI input control check (internal use)
+ * @param skipStateRequest - If true, skips the state request after sending (prevents oscillation)
  */
-export async function sendBpmChange(bpmValue: Bpm | number): Promise<Result<void, DeviceError>> {
+export async function sendBpmChange(
+  bpmValue: Bpm | number,
+  fromMidiInput: boolean = false,
+  skipStateRequest: boolean = false
+): Promise<Result<void, DeviceError>> {
   const deviceResult = getConnectedDevice();
   if (!deviceResult.ok) return deviceResult;
+
+  // Block manual BPM changes when MIDI input is controlling (unless called from MIDI input)
+  if (!fromMidiInput && isMidiInputControlling()) {
+    addOutput("BPM change blocked: MIDI input is controlling tempo", "MIDI_WARN");
+    return Err(deviceError("MIDI_INPUT_CONTROLLING", "MIDI input is controlling tempo"));
+  }
 
   const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(bpmValue)));
 
@@ -433,11 +446,11 @@ export async function sendBpmChange(bpmValue: Bpm | number): Promise<Result<void
   const packet = createBpmPacket(clampedBpm);
   const result = await sendPacket(deviceResult.value, packet);
 
-  if (result.ok) {
+  if (result.ok && !skipStateRequest) {
     // Wait for device to process, then request state update
     await new Promise((resolve) => setTimeout(resolve, 200));
     await sendStateRequest();
-  } else {
+  } else if (!result.ok) {
     console.error("BPM send error:", result.error);
   }
 
@@ -446,12 +459,19 @@ export async function sendBpmChange(bpmValue: Bpm | number): Promise<Result<void
 
 /**
  * Send play command (Type 0x02, Mode 0x92, Byte5=0x01)
+ * @param fromMidiInput - If true, bypasses MIDI input control check (internal use)
  */
-export async function sendPlayCommand(): Promise<Result<void, DeviceError>> {
+export async function sendPlayCommand(fromMidiInput: boolean = false): Promise<Result<void, DeviceError>> {
   const deviceResult = getConnectedDevice();
   if (!deviceResult.ok) {
     addOutput("Device not connected", "ERROR");
     return deviceResult;
+  }
+
+  // Block manual play when MIDI input is controlling (unless called from MIDI input)
+  if (!fromMidiInput && isMidiInputControlling()) {
+    addOutput("Play blocked: MIDI input is controlling transport", "MIDI_WARN");
+    return Err(deviceError("MIDI_INPUT_CONTROLLING", "MIDI input is controlling transport"));
   }
 
   const packet = createPlayPacket();
@@ -469,12 +489,19 @@ export async function sendPlayCommand(): Promise<Result<void, DeviceError>> {
 
 /**
  * Send stop command (Type 0x02, Mode 0x92, Byte5=0x00)
+ * @param fromMidiInput - If true, bypasses MIDI input control check (internal use)
  */
-export async function sendStopCommand(): Promise<Result<void, DeviceError>> {
+export async function sendStopCommand(fromMidiInput: boolean = false): Promise<Result<void, DeviceError>> {
   const deviceResult = getConnectedDevice();
   if (!deviceResult.ok) {
     addOutput("Device not connected", "ERROR");
     return deviceResult;
+  }
+
+  // Block manual stop when MIDI input is controlling (unless called from MIDI input)
+  if (!fromMidiInput && isMidiInputControlling()) {
+    addOutput("Stop blocked: MIDI input is controlling transport", "MIDI_WARN");
+    return Err(deviceError("MIDI_INPUT_CONTROLLING", "MIDI input is controlling transport"));
   }
 
   const packet = createStopPacket();

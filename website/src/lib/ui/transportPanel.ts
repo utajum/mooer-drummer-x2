@@ -15,6 +15,13 @@ import {
 } from "../device/deviceCommunication";
 import { addOutput } from "./log";
 
+// Transition timer configuration
+const TRANSITION_TIMEOUT_MS = 5000; // Max time to wait before forcing switch
+const TRANSITION_TICK_MS = 50; // How often to update progress during transition
+
+// Transition timer state (module-level)
+let transitionTimerId: number | null = null;
+
 /**
  * Initialize the transport panel UI
  * Creates the bank grid with 7 banks x 7 slots
@@ -302,6 +309,50 @@ export function updateSlotProgress(
 }
 
 /**
+ * Update queued slot display (shows which slot will play next)
+ * 
+ * Logic: Show "queued" indicator when:
+ * - Slot has a pendingPlayingBank/Slot set (it's queued to play next)
+ * - OR: Slot is selected, has no progress bar, and global status is playing
+ *   (user clicked it but it hasn't started yet)
+ */
+export function updateQueuedSlot(
+  bankIdx: number | null,
+  slotIdx: number | null,
+  prevBankIdx?: number | null,
+  prevSlotIdx?: number | null
+): void {
+  // Remove queued state from previous slot
+  if (
+    prevBankIdx !== undefined &&
+    prevSlotIdx !== undefined &&
+    prevBankIdx !== null &&
+    prevSlotIdx !== null
+  ) {
+    const prevSlot = document.querySelector(
+      `.slot[data-bank="${prevBankIdx}"][data-slot="${prevSlotIdx}"]`
+    );
+    if (prevSlot) {
+      prevSlot.classList.remove("queued");
+    }
+  }
+
+  // Remove queued state from all slots (in case of any stale state)
+  const allSlots = document.querySelectorAll(".slot.queued");
+  allSlots.forEach((el) => el.classList.remove("queued"));
+
+  // Add queued state to the new pending slot
+  if (bankIdx !== null && slotIdx !== null) {
+    const slot = document.querySelector(
+      `.slot[data-bank="${bankIdx}"][data-slot="${slotIdx}"]`
+    );
+    if (slot) {
+      slot.classList.add("queued");
+    }
+  }
+}
+
+/**
  * Update slot info display for a single slot
  */
 export function updateSlotInfo(
@@ -414,40 +465,173 @@ function handlePlayingSlotChange(
 }
 
 /**
- * Handle playing progress change - update progress bar
+ * Handle progress value change - update the progress bar on the DISPLAY progress slot
+ * 
+ * KEY: We draw progress on displayProgressBank/Slot, NOT progressBank/Slot
+ * - displayProgressBank/Slot stays on OLD slot during transitions
+ * - progressBank/Slot may change during transitions but we don't draw there
+ * - During transitions: local timer advances progress to 100%, then completeTransition() is called
  */
 function handleProgressChange(state: DeviceStateSnapshot): void {
-  if (state.playingBank !== null && state.playingSlot !== null) {
-    updateSlotProgress(
-      state.playingBank,
-      state.playingSlot,
-      state.playingProgress
-    );
+  // Clear all progress bars first
+  clearAllProgressBars();
+  
+  // Show progress bar on the DISPLAY progress slot (not the tracking slot)
+  if (state.displayProgressBank !== null && state.displayProgressSlot !== null) {
+    // During transition, the local timer handles advancing the progress value
+    // Here we just draw at whatever the current progressValue is
+    updateSlotProgress(state.displayProgressBank, state.displayProgressSlot, state.progressValue);
   }
 }
 
 /**
- * Handle playback state change
- * Returns true if state was mutated (caller should set isUpdating flag)
+ * Clear all slot progress bars
+ */
+function clearAllProgressBars(): void {
+  const allProgressFills = document.querySelectorAll(".slot-progress-fill");
+  allProgressFills.forEach((el) => {
+    (el as HTMLElement).style.width = "0%";
+  });
+}
+
+/**
+ * Start the transition timer
+ * This advances the progress bar locally until it reaches 100% or times out
+ */
+function startTransitionTimer(): void {
+  // Clear any existing timer
+  stopTransitionTimer();
+  
+  const state = getDeviceState();
+  const startTime = state.transitionStartTime;
+  const frozenProgress = state.transitionFrozenProgress;
+  
+  if (startTime === null) return;
+  
+  console.log(`[Progress] Starting transition timer (progress=${frozenProgress}%)`);
+  
+  // If progress is already at or near 100%, complete immediately
+  if (frozenProgress >= 99.5) {
+    console.log(`[Progress] Progress already at 100% - completing transition immediately`);
+    deviceStore.getState().completeTransition();
+    return;
+  }
+  
+  // Calculate how much progress we need to advance (from frozen to 100%)
+  const progressRemaining = 100 - frozenProgress;
+  
+  // Estimate time to complete based on BPM and pattern length
+  // Default to 3 seconds if we can't calculate
+  const bpm = state.currentBpm ?? 120;
+  const barLength = state.currentBarLength ?? 4;
+  const beatsPerBar = 4; // Assume 4/4 time signature
+  const msPerBeat = 60000 / bpm;
+  const msPerBar = msPerBeat * beatsPerBar;
+  const msPerPattern = msPerBar * barLength;
+  
+  // Calculate how long the remaining progress should take
+  // based on how much of the pattern is left
+  const estimatedTimeToComplete = (progressRemaining / 100) * msPerPattern;
+  // Ensure we have at least some time (minimum 100ms) to avoid divide-by-zero
+  const timeToComplete = Math.max(100, Math.min(estimatedTimeToComplete, TRANSITION_TIMEOUT_MS));
+  
+  // Progress increment per tick
+  const ticksNeeded = Math.max(1, timeToComplete / TRANSITION_TICK_MS);
+  const progressPerTick = progressRemaining / ticksNeeded;
+  
+  let currentProgress = frozenProgress;
+  
+  transitionTimerId = window.setInterval(() => {
+    const currentState = getDeviceState();
+    
+    // Check if transition was cancelled (e.g., playback stopped)
+    if (currentState.transitionStartTime === null) {
+      console.log(`[Progress] Transition cancelled`);
+      stopTransitionTimer();
+      return;
+    }
+    
+    // Check for timeout
+    const elapsed = Date.now() - startTime;
+    if (elapsed >= TRANSITION_TIMEOUT_MS) {
+      console.log(`[Progress] Transition timeout - forcing switch`);
+      deviceStore.getState().completeTransition();
+      stopTransitionTimer();
+      return;
+    }
+    
+    // Advance progress
+    currentProgress = Math.min(currentProgress + progressPerTick, 100);
+    
+    // Update the progress bar directly on the DISPLAY slot (don't go through store to avoid loop)
+    // displayProgressBank/Slot stays on the OLD slot during transition
+    if (currentState.displayProgressBank !== null && currentState.displayProgressSlot !== null) {
+      updateSlotProgress(currentState.displayProgressBank, currentState.displayProgressSlot, currentProgress);
+    }
+    
+    // Check if we've reached 100%
+    if (currentProgress >= 99.5) {
+      console.log(`[Progress] Progress reached 100% - completing transition`);
+      deviceStore.getState().completeTransition();
+      stopTransitionTimer();
+    }
+  }, TRANSITION_TICK_MS);
+}
+
+/**
+ * Stop the transition timer
+ */
+function stopTransitionTimer(): void {
+  if (transitionTimerId !== null) {
+    window.clearInterval(transitionTimerId);
+    transitionTimerId = null;
+  }
+}
+
+/**
+ * Handle transition state change - start/stop the local timer
+ */
+function handleTransitionChange(
+  state: DeviceStateSnapshot,
+  prevState: DeviceStateSnapshot
+): void {
+  // Transition started
+  if (state.transitionStartTime !== null && prevState.transitionStartTime === null) {
+    startTransitionTimer();
+  }
+  
+  // Transition ended (completed or cancelled)
+  if (state.transitionStartTime === null && prevState.transitionStartTime !== null) {
+    stopTransitionTimer();
+  }
+}
+
+/**
+ * Handle pending slot change - update queued visual indicator
+ */
+function handlePendingSlotChange(
+  state: DeviceStateSnapshot,
+  prevState: DeviceStateSnapshot
+): void {
+  updateQueuedSlot(
+    state.pendingPlayingBank,
+    state.pendingPlayingSlot,
+    prevState.pendingPlayingBank,
+    prevState.pendingPlayingSlot
+  );
+}
+
+/**
+ * Handle playback state change - just update the play button
+ * 
+ * NOTE: All playing/progress state changes are handled in packetHandlers.ts
+ * This function only updates the UI button state
  */
 function handlePlaybackStateChange(
   state: DeviceStateSnapshot,
-  prevState: DeviceStateSnapshot
+  _prevState: DeviceStateSnapshot
 ): boolean {
   updatePlayButton(state.isPlaying);
-
-  if (state.isPlaying) {
-    // When playback starts, set the currently selected slot as playing
-    if (state.selectedBank !== null && state.selectedSlot !== null) {
-      deviceStore
-        .getState()
-        .setPlayingBankSlot(state.selectedBank, state.selectedSlot);
-      return true;
-    }
-  } else if (prevState.playingBank !== null && prevState.playingSlot !== null) {
-    // Clear progress when stopped
-    updateSlotProgress(prevState.playingBank, prevState.playingSlot, 0);
-  }
   return false;
 }
 
@@ -504,7 +688,7 @@ export function subscribeTransportPanel(): void {
       handleSelectedSlotChange(state);
     }
 
-    // Check playing slot change
+    // Check playing slot change (green indicator)
     const playingSlotChanged =
       state.playingBank !== prevState.playingBank ||
       state.playingSlot !== prevState.playingSlot;
@@ -512,8 +696,31 @@ export function subscribeTransportPanel(): void {
       handlePlayingSlotChange(state, prevState);
     }
 
-    // Check progress change
-    if (state.playingProgress !== prevState.playingProgress) {
+    // Check pending (queued) slot change (yellow indicator)
+    const pendingSlotChanged =
+      state.pendingPlayingBank !== prevState.pendingPlayingBank ||
+      state.pendingPlayingSlot !== prevState.pendingPlayingSlot;
+    if (pendingSlotChanged) {
+      handlePendingSlotChange(state, prevState);
+    }
+
+    // Check transition state change (start/stop local timer)
+    const transitionChanged =
+      state.transitionStartTime !== prevState.transitionStartTime;
+    if (transitionChanged) {
+      handleTransitionChange(state, prevState);
+    }
+
+    // Check display progress change
+    // We watch displayProgressBank/Slot and progressValue
+    // NOTE: During transitions, the local timer handles progress display
+    // so we skip store-driven progress updates
+    const displayProgressChanged =
+      state.displayProgressBank !== prevState.displayProgressBank ||
+      state.displayProgressSlot !== prevState.displayProgressSlot ||
+      state.progressValue !== prevState.progressValue;
+    if (displayProgressChanged && state.transitionStartTime === null) {
+      // Only update from store when NOT in transition
       handleProgressChange(state);
     }
 
@@ -522,6 +729,11 @@ export function subscribeTransportPanel(): void {
       isUpdating = true;
       handlePlaybackStateChange(state, prevState);
       isUpdating = false;
+      
+      // If playback stopped, make sure to stop transition timer
+      if (!state.isPlaying) {
+        stopTransitionTimer();
+      }
     }
 
     // Check device bank/slot change

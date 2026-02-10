@@ -1,9 +1,9 @@
 // MOOER DRUMMER X2 - Web MIDI API Communication
-// Handles MIDI device connection and message sending
+// Handles MIDI device connection and message sending (both input and output)
 
 import { midiStore, getMidiState } from "../../stores/midiStore";
 import { addOutput, logError } from "../ui/log";
-import { updateMIDIStatusUI } from "../ui/statusDisplay";
+import { updateMIDIStatusUI, updateMIDIInputStatusUI } from "../ui/statusDisplay";
 import {
   MIDI_CLOCK,
   MIDI_START,
@@ -15,6 +15,7 @@ import {
   midiError,
 } from "../protocol/constants";
 import { stopMIDIClock } from "./midiClock";
+import { handleMIDIInputMessage, resetMidiInputState } from "./midiInput";
 
 // =============================================================================
 // RESULT-BASED API (Recommended)
@@ -98,8 +99,9 @@ export async function initMIDI(): Promise<boolean> {
   // Listen for device connection/disconnection
   midiAccess.addEventListener("statechange", handleMIDIStateChange);
 
-  // Populate initial device list
+  // Populate initial device lists (both input and output)
   updateMIDIOutputList();
+  updateMIDIInputList();
 
   return true;
 }
@@ -113,12 +115,19 @@ function handleMIDIStateChange(event: Event): void {
   if (!port) return;
 
   addOutput(`MIDI ${port.type} "${port.name}" ${port.state}`, "MIDI_INFO");
+
+  // Update both input and output lists
   updateMIDIOutputList();
+  updateMIDIInputList();
 
   const state = getMidiState();
 
-  // If our selected device was disconnected, clear selection
-  if (port.id === state.selectedOutputId && port.state === "disconnected") {
+  // If our selected OUTPUT was disconnected, clear selection
+  if (
+    port.type === "output" &&
+    port.id === state.selectedOutputId &&
+    port.state === "disconnected"
+  ) {
     midiStore.getState().setSelectedOutput(null, null, null);
     updateMIDIStatusUI();
 
@@ -126,6 +135,17 @@ function handleMIDIStateChange(event: Event): void {
     if (state.clockRunning) {
       stopMIDIClock();
     }
+  }
+
+  // If our selected INPUT was disconnected, clear selection
+  if (
+    port.type === "input" &&
+    port.id === state.selectedInputId &&
+    port.state === "disconnected"
+  ) {
+    midiStore.getState().setSelectedInput(null, null, null);
+    resetMidiInputState();
+    updateMIDIInputStatusUI();
   }
 }
 
@@ -308,6 +328,185 @@ export function restoreMIDIDevice(): void {
       localStorage.removeItem("midiOutputDeviceName");
       addOutput(
         `Previously used MIDI device not available: ${savedDeviceName}`,
+        "MIDI_WARN"
+      );
+    }
+  }
+}
+
+// =============================================================================
+// MIDI INPUT FUNCTIONS
+// =============================================================================
+
+/**
+ * Get list of available MIDI inputs
+ */
+export function getMIDIInputs(): Array<{
+  id: string;
+  name: string;
+  manufacturer: string;
+  state: string;
+}> {
+  const state = getMidiState();
+  if (!state.midiAccess) return [];
+
+  const inputs: Array<{
+    id: string;
+    name: string;
+    manufacturer: string;
+    state: string;
+  }> = [];
+  state.midiAccess.inputs.forEach((input, id) => {
+    inputs.push({
+      id: id,
+      name: input.name || "Unknown MIDI Device",
+      manufacturer: input.manufacturer || "",
+      state: input.state || "",
+    });
+  });
+  return inputs;
+}
+
+/**
+ * Update the MIDI input dropdown in the UI
+ */
+export function updateMIDIInputList(): void {
+  const select = document.getElementById(
+    "midiInputSelect"
+  ) as HTMLSelectElement | null;
+  if (!select) return;
+
+  const inputs = getMIDIInputs();
+  const currentSelection = select.value;
+
+  // Clear existing options (except placeholder)
+  select.innerHTML = '<option value="">-- Select MIDI Input --</option>';
+
+  inputs.forEach((input) => {
+    const option = document.createElement("option");
+    option.value = input.id;
+    option.textContent = input.name;
+    if (input.manufacturer) {
+      option.textContent += ` (${input.manufacturer})`;
+    }
+    select.appendChild(option);
+  });
+
+  // Restore selection if device still exists
+  if (currentSelection && inputs.some((i) => i.id === currentSelection)) {
+    select.value = currentSelection;
+  }
+}
+
+/**
+ * Select a MIDI input device
+ */
+export function selectMIDIInput(deviceId: string): Result<MIDIInput | null, MidiError> {
+  const state = getMidiState();
+
+  if (!state.midiAccess) {
+    const err = midiError("WEBMIDI_NOT_SUPPORTED", "MIDI not initialized");
+    addOutput(err.message, "MIDI_ERROR");
+    return Err(err);
+  }
+
+  // Disconnect current input if any
+  if (state.selectedInput) {
+    state.selectedInput.onmidimessage = null;
+    addOutput(`Disconnected from MIDI input: ${state.selectedInputName}`, "MIDI_INFO");
+  }
+
+  if (!deviceId) {
+    // Deselect
+    midiStore.getState().setSelectedInput(null, null, null);
+    localStorage.removeItem("midiInputDeviceId");
+    localStorage.removeItem("midiInputDeviceName");
+    resetMidiInputState();
+    updateMIDIInputStatusUI();
+    return Ok(null);
+  }
+
+  const input = state.midiAccess.inputs.get(deviceId);
+  if (!input) {
+    const err = midiError("INPUT_NOT_FOUND", `MIDI input device not found: ${deviceId}`);
+    addOutput(err.message, "MIDI_ERROR");
+    return Err(err);
+  }
+
+  // Set up message listener
+  input.onmidimessage = handleMIDIInputMessage;
+
+  midiStore
+    .getState()
+    .setSelectedInput(input, deviceId, input.name || "Unknown");
+
+  // Persist the selected device to localStorage
+  localStorage.setItem("midiInputDeviceId", deviceId);
+  localStorage.setItem("midiInputDeviceName", input.name || "Unknown");
+
+  addOutput(`Selected MIDI input: ${input.name}`, "MIDI_INFO");
+  updateMIDIInputStatusUI();
+
+  return Ok(input);
+}
+
+/**
+ * Disconnect MIDI input device
+ */
+export function disconnectMIDIInput(): void {
+  const state = getMidiState();
+
+  // Remove message listener
+  if (state.selectedInput) {
+    state.selectedInput.onmidimessage = null;
+  }
+
+  // Reset state
+  midiStore.getState().setSelectedInput(null, null, null);
+  localStorage.removeItem("midiInputDeviceId");
+  localStorage.removeItem("midiInputDeviceName");
+  resetMidiInputState();
+
+  // Reset dropdown
+  const select = document.getElementById(
+    "midiInputSelect"
+  ) as HTMLSelectElement | null;
+  if (select) {
+    select.value = "";
+  }
+
+  // Update UI
+  updateMIDIInputStatusUI();
+
+  addOutput("MIDI input disconnected", "MIDI_INFO");
+}
+
+/**
+ * Restore previously selected MIDI input device from localStorage
+ */
+export function restoreMIDIInputDevice(): void {
+  const savedDeviceId = localStorage.getItem("midiInputDeviceId");
+  const savedDeviceName = localStorage.getItem("midiInputDeviceName");
+
+  if (savedDeviceId) {
+    const inputs = getMIDIInputs();
+    const deviceExists = inputs.some((i) => i.id === savedDeviceId);
+
+    if (deviceExists) {
+      selectMIDIInput(savedDeviceId);
+      addOutput(`Restored MIDI input: ${savedDeviceName}`, "MIDI_INFO");
+
+      // Update dropdown
+      const select = document.getElementById(
+        "midiInputSelect"
+      ) as HTMLSelectElement | null;
+      if (select) select.value = savedDeviceId;
+    } else {
+      // Device not available, clear storage
+      localStorage.removeItem("midiInputDeviceId");
+      localStorage.removeItem("midiInputDeviceName");
+      addOutput(
+        `Previously used MIDI input not available: ${savedDeviceName}`,
         "MIDI_WARN"
       );
     }

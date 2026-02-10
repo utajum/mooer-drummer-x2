@@ -155,7 +155,8 @@ export type DeviceErrorCode =
   | "DEVICE_OPEN_FAILED"
   | "DEVICE_NOT_CONNECTED"
   | "SEND_FAILED"
-  | "PERMISSION_DENIED";
+  | "PERMISSION_DENIED"
+  | "MIDI_INPUT_CONTROLLING";
 
 export type DeviceError = {
   readonly code: DeviceErrorCode;
@@ -180,6 +181,8 @@ export type MidiErrorCode =
   | "MIDI_ACCESS_DENIED"
   | "NO_OUTPUT_SELECTED"
   | "OUTPUT_NOT_FOUND"
+  | "NO_INPUT_SELECTED"
+  | "INPUT_NOT_FOUND"
   | "SEND_FAILED";
 
 export type MidiError = {

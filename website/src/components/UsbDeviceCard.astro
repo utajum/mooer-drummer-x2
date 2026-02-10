@@ -1,26 +1,174 @@
 ---
 // USB Device Card: Connection status and controls for USB HID device
+// Split into two columns: Connection (left) and Preset (right)
 ---
 
-<div class="status-card" id="usbCard">
+<div class="status-card usb-card" id="usbCard">
   <h2>USB Device</h2>
-  <div class="status-items-container">
-    <div class="status-item">
-      <div class="status-label">Status:</div>
-      <div class="status-value" id="statusText">Not connected</div>
+  <div class="usb-columns">
+    <!-- CONNECTION (left column) -->
+    <div class="usb-column usb-connection-column">
+      <h3>Connection</h3>
+      <div class="status-items-container">
+        <div class="status-item">
+          <div class="status-label">Status:</div>
+          <div class="status-value" id="statusText">Not connected</div>
+        </div>
+        <div class="status-item" id="deviceInfo" style="display: none;">
+          <div class="status-label">Device:</div>
+          <div class="status-value" id="deviceName">-</div>
+        </div>
+        <div class="status-item" id="firmwareInfo" style="display: none;">
+          <div class="status-label">Firmware:</div>
+          <div class="status-value" id="firmwareVersion">-</div>
+        </div>
+      </div>
+      <div class="card-buttons">
+        <button class="btn-primary" id="connectBtn">Connect</button>
+        <button class="btn-secondary" id="scanBtn">Scan</button>
+        <button class="btn-danger" id="disconnectBtn" disabled>Disconnect</button>
+      </div>
     </div>
-    <div class="status-item" id="deviceInfo" style="display: none;">
-      <div class="status-label">Device:</div>
-      <div class="status-value" id="deviceName">-</div>
+
+    <!-- Divider -->
+    <div class="usb-divider"></div>
+
+    <!-- PRESET (right column) -->
+    <div class="usb-column usb-preset-column">
+      <h3>Preset</h3>
+      <div class="preset-column-content">
+        <div class="preset-box-large">
+          <button id="presetImportBtn" class="btn-preset btn-import" disabled title="Import preset (.prt)">IMPORT</button>
+          <button id="presetExportBtn" class="btn-preset btn-export" disabled title="Export bank to preset (.prt)">EXPORT</button>
+        </div>
+      </div>
     </div>
-    <div class="status-item" id="firmwareInfo" style="display: none;">
-      <div class="status-label">Firmware:</div>
-      <div class="status-value" id="firmwareVersion">-</div>
-    </div>
-  </div>
-  <div class="card-buttons">
-    <button class="btn-primary" id="connectBtn">Connect</button>
-    <button class="btn-secondary" id="scanBtn">Scan</button>
-    <button class="btn-danger" id="disconnectBtn" disabled>Disconnect</button>
   </div>
 </div>
+
+<style>
+  /* USB Card two-column layout */
+  .usb-card {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .usb-card h2 {
+    text-align: center;
+    margin-bottom: 15px;
+  }
+
+  .usb-columns {
+    display: flex;
+    gap: 0;
+    min-width: 0;
+  }
+
+  .usb-column {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Column headers - match MIDI card style */
+  .usb-column h3 {
+    font-size: 13px;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    margin: 0 0 10px 0;
+    padding-bottom: 5px;
+    border-bottom: 1px solid var(--panel-border);
+    color: var(--neon-cyan);
+    text-shadow: 0 0 5px rgba(0, 255, 255, 0.5);
+  }
+
+  .usb-divider {
+    width: 1px;
+    background: var(--panel-border);
+    margin: 0 12px;
+  }
+
+  .usb-column .status-items-container {
+    flex: 1;
+    min-height: auto;
+    margin-bottom: 0;
+  }
+
+  /* Override status-item grid for tighter USB layout */
+  .usb-column .status-item {
+    grid-template-columns: 70px 1fr;
+    gap: 6px;
+  }
+
+  .usb-column .status-label {
+    font-size: 11px;
+  }
+
+  .usb-column .status-value {
+    font-size: 11px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .usb-column .card-buttons {
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+
+  /* Preset column content - center the box */
+  .preset-column-content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Larger preset box for USB card context */
+  .preset-box-large {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 16px;
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid var(--panel-border);
+    box-sizing: border-box;
+    transition: all 0.2s ease;
+  }
+
+  .preset-box-large:hover {
+    border-color: var(--neon-cyan);
+    background: rgba(0, 255, 255, 0.05);
+    box-shadow: 
+      0 0 10px rgba(0, 255, 255, 0.2),
+      inset 0 0 15px rgba(0, 255, 255, 0.05);
+  }
+
+  /* Larger preset buttons in USB card */
+  .preset-box-large .btn-preset {
+    padding: 8px 24px;
+    font-size: 12px;
+    height: 32px;
+    min-width: 90px;
+  }
+
+  /* Responsive: stack columns on narrow screens */
+  @media (max-width: 480px) {
+    .usb-columns {
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .usb-divider {
+      width: 100%;
+      height: 1px;
+      margin: 0;
+    }
+
+    .preset-column-content {
+      padding: 10px 0;
+    }
+  }
+</style>
