@@ -41,26 +41,25 @@ export function updateProgressBar(): void {
   if (!frameEl || !maxBeatEl || !progressBarEl || !progressPercentEl) return;
 
   if (state.beatPosition !== null) {
-    // Update beat number with pulse animation
+    // Display beat as 1-based (device counter is 0-based: 0-99 → display 1-100)
+    const displayBeat = state.beatPosition + 1;
     const oldBeat = frameEl.textContent;
-    frameEl.textContent = state.beatPosition.toString();
+    frameEl.textContent = displayBeat.toString();
 
-    if (oldBeat !== String(state.beatPosition)) {
+    if (oldBeat !== String(displayBeat)) {
       frameEl.classList.add("pulse");
       setTimeout(() => frameEl.classList.remove("pulse"), 100);
     }
 
-    // Update max beat — use pre-seeded progressMaxBeat if available, otherwise global
-    const displayMaxBeat = state.progressMaxBeat > 0 ? state.progressMaxBeat : state.maxBeatPosition;
-    maxBeatEl.textContent = displayMaxBeat
-      ? displayMaxBeat.toString()
-      : "-";
+    // Max beat from lookup table (always correct from beat 1)
+    const maxBeat = state.progressMaxBeat > 0 ? state.progressMaxBeat : state.maxBeatPosition;
+    maxBeatEl.textContent = maxBeat > 0 ? maxBeat.toString() : "-";
 
-    // Update progress bar
-    if (state.maxBeatPosition > 0) {
-      const progress = (state.beatPosition / state.maxBeatPosition) * 100;
+    // Progress bar uses the same lookup-based max for consistency
+    if (maxBeat > 0) {
+      const progress = (state.beatPosition / maxBeat) * 100;
       progressBarEl.style.width = `${Math.min(progress, 100)}%`;
-      progressPercentEl.textContent = `${progress.toFixed(0)}%`;
+      progressPercentEl.textContent = `${Math.min(progress, 100).toFixed(0)}%`;
     }
   }
 }

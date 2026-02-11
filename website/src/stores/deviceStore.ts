@@ -8,7 +8,7 @@ import {
   MIN_BPM,
   MAX_BPM,
 } from "../lib/protocol/constants";
-import { getMaxBeat } from "../lib/protocol/patternLengths";
+import { getMaxBeat, DEFAULT_MAX_BEAT } from "../lib/protocol/patternLengths";
 
 export type DeviceState = "RUNNING" | "STOPPED" | null;
 
@@ -284,11 +284,12 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
         let newProgressMaxBeat = state.progressMaxBeat;
         
         if (state.progressBank !== null && state.progressSlot !== null) {
-          // Update max beat if the beat counter exceeds our pre-seeded value
-          // (safety net — shouldn't normally happen with correct lookup table)
-          newProgressMaxBeat = Math.max(beatPosition, state.progressMaxBeat);
-          
-          // Calculate progress percentage using pre-seeded max
+          // progressMaxBeat is stable — only changed by:
+          //   setProgressSlot() / completeTransition() (pre-seed from lookup)
+          //   beat-wrap calibration (in handleBeatPositionUpdate)
+          //   genre/pattern change (in handleGenrePatternChange)
+          // NOT ratcheted up per-tick — that caused the 100%-stuck bug where
+          // Math.max(beat, max) tracked the beat exactly, giving beat/beat = 100% always
           const maxForCalc = newProgressMaxBeat > 0 ? newProgressMaxBeat : 1;
           newProgressValue = Math.min(Math.round((beatPosition / maxForCalc) * 100), 100);
         }
@@ -461,7 +462,7 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
     setProgressSlot: (progressBank, progressSlot) => {
       // When switching to a new progress slot, pre-seed maxBeat from lookup table
       const state = get();
-      let seedMaxBeat = 0;
+      let seedMaxBeat = DEFAULT_MAX_BEAT;
       if (progressBank !== null && progressSlot !== null) {
         const slotInfo = state.slotGrid[progressBank]?.[progressSlot];
         if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
@@ -473,6 +474,7 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
         progressSlot, 
         progressMaxBeat: seedMaxBeat,
         progressValue: 0,
+        maxBeatPosition: 0, // Reset global max so it doesn't carry stale values
       });
     },
 
@@ -499,8 +501,8 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       // Switch playing + progress to pending slot
       if (state.pendingPlayingBank !== null && state.pendingPlayingSlot !== null) {
         console.log(`[Progress] Completing transition to Bank ${state.pendingPlayingBank + 1} Slot ${state.pendingPlayingSlot + 1}`);
-        // Pre-seed maxBeat for the new slot
-        let seedMaxBeat = 0;
+        // Pre-seed maxBeat for the new slot (default to 100 if grid data unavailable)
+        let seedMaxBeat = DEFAULT_MAX_BEAT;
         const slotInfo = state.slotGrid[state.pendingPlayingBank]?.[state.pendingPlayingSlot];
         if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
           seedMaxBeat = getMaxBeat(slotInfo.genreNum, slotInfo.patternNum);
@@ -514,6 +516,7 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
           progressSlot: state.pendingPlayingSlot,
           progressValue: 0,
           progressMaxBeat: seedMaxBeat,
+          maxBeatPosition: 0, // Reset global max so it doesn't carry stale values
           // Clear pending
           pendingPlayingBank: null,
           pendingPlayingSlot: null,

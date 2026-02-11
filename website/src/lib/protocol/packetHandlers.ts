@@ -28,6 +28,7 @@ import {
   MAX_PATTERN_INDEX,
 } from "./constants";
 import { syncDrummerToMidiOut, sendMIDISongPosition } from "../midi/midiClock";
+import { getMaxBeat } from "./patternLengths";
 
 // Re-export the pure parser for use in other modules
 export {
@@ -254,27 +255,39 @@ function handleBeatPositionUpdate(beatPos: number): void {
   // Detect beat position discontinuity (pattern loop / transition boundary)
   const beatJumpedBack = prevBeatPos !== null && prevBeatPos > 10 && beatPos < 5;
 
-  // If beat jumped back AND there's a pending slot, complete the transition
-  // This is the primary mechanism for detecting that the device has switched to the new pattern
-  if (beatJumpedBack && state.pendingPlayingBank !== null && state.pendingPlayingSlot !== null) {
-    console.log(`[Progress] Beat jump detected (${prevBeatPos} → ${beatPos}) with pending slot — completing transition`);
-    deviceStore.getState().completeTransition();
+  if (beatJumpedBack) {
+    if (state.pendingPlayingBank !== null && state.pendingPlayingSlot !== null) {
+      // Beat jumped back with pending slot → complete the transition
+      console.log(`[Progress] Beat jump detected (${prevBeatPos} → ${beatPos}) with pending slot — completing transition`);
+      deviceStore.getState().completeTransition();
+    } else if (state.progressBank !== null && prevBeatPos !== null) {
+      // Beat jumped back with no pending slot → normal pattern loop
+      // Calibrate progressMaxBeat from the observed wrap point
+      // This auto-corrects any wrong lookup table values after one full cycle
+      const calibratedMax = prevBeatPos + 1;
+      if (calibratedMax !== state.progressMaxBeat) {
+        console.log(`[Progress] Calibrated maxBeat: ${state.progressMaxBeat} → ${calibratedMax}`);
+        deviceStore.getState().setProgressMaxBeat(calibratedMax);
+      }
+    }
   }
 
   // Ensure progress slot is set if we're playing but don't have one
-  // This handles edge cases like reconnection while playing
+  // This handles: reconnection while playing, connect-while-playing, page refresh mid-playback
+  // Falls back to currentBank/currentSlot when playingBank hasn't been set yet
   const currentState = getDeviceState();
-  if (
-    currentState.isPlaying &&
-    currentState.progressBank === null &&
-    currentState.playingBank !== null &&
-    currentState.playingSlot !== null
-  ) {
-    console.log(`[Progress] Setting progress slot: Bank ${currentState.playingBank + 1} Slot ${currentState.playingSlot + 1}`);
-    deviceStore.getState().setProgressSlot(
-      currentState.playingBank,
-      currentState.playingSlot
-    );
+  if (currentState.isPlaying && currentState.progressBank === null) {
+    const bank = currentState.playingBank ?? currentState.currentBank;
+    const slot = currentState.playingSlot ?? currentState.currentSlot;
+    if (bank !== null && slot !== null) {
+      // Also initialize playing slot if not set (connect-while-playing scenario)
+      if (currentState.playingBank === null) {
+        console.log(`[Progress] Init playing slot from device state: Bank ${bank + 1} Slot ${slot + 1}`);
+        deviceStore.getState().setPlayingBankSlot(bank, slot);
+      }
+      console.log(`[Progress] Setting progress slot: Bank ${bank + 1} Slot ${slot + 1}`);
+      deviceStore.getState().setProgressSlot(bank, slot);
+    }
   }
 
   // Update beat position in store (calculates progress percentage)
@@ -390,6 +403,14 @@ function handleGenrePatternChange(
     deviceStore
       .getState()
       .setGenrePattern(genreNum, genre, pattern, currentTimeSig);
+
+    // If playing, update progressMaxBeat for the new genre/pattern immediately
+    // This handles pattern changes from physical device knobs
+    if (state.isPlaying && state.progressBank !== null) {
+      const newMax = getMaxBeat(genreNum, pattern);
+      console.log(`[Progress] Genre/pattern changed during playback → maxBeat: ${state.progressMaxBeat} → ${newMax}`);
+      deviceStore.getState().setProgressMaxBeat(newMax);
+    }
   }
 
   // Update the slot grid with this slot's genre/pattern info
