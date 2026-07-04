@@ -2,6 +2,7 @@
 // Handles genre/pattern selection for the current slot
 
 import {
+  deviceStore,
   getDeviceState,
   subscribeDevice,
   isFullyConnected,
@@ -72,6 +73,12 @@ function handleGenreChange(event: Event): void {
 
   // Send the genre/pattern change command
   sendPatternChange(genreIdx, currentPattern);
+
+  // If playing, queue same slot as pending so beat-jump detection
+  // triggers completeTransition() and re-seeds progressMaxBeat correctly
+  if (state.isPlaying && state.playingBank !== null && state.playingSlot !== null) {
+    deviceStore.getState().setPendingPlayingBankSlot(state.playingBank, state.playingSlot);
+  }
 }
 
 /**
@@ -91,6 +98,12 @@ function handlePatternClick(event: Event): void {
 
   // Send the genre/pattern change command
   sendPatternChange(currentGenre, patternIdx);
+
+  // If playing, queue same slot as pending so beat-jump detection
+  // triggers completeTransition() and re-seeds progressMaxBeat correctly
+  if (state.isPlaying && state.playingBank !== null && state.playingSlot !== null) {
+    deviceStore.getState().setPendingPlayingBankSlot(state.playingBank, state.playingSlot);
+  }
 }
 
 /**

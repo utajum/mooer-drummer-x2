@@ -10,6 +10,7 @@ import {
 import { NUM_BANKS, NUM_SLOTS } from "../protocol/constants";
 import {
   sendBankSlotChange,
+  sendBpmChange,
   sendPatternChange,
   sendPlayCommand,
   sendStopCommand,
@@ -155,6 +156,39 @@ function formatBarLength(barLength: number): string {
 }
 
 /**
+ * DERIVED DISPLAY PATTERN: Get the display name for a slot cell.
+ * 
+ * Two data sources, one derivation:
+ * - Playing slot during playback → show LIVE data (currentGenre/currentPattern)
+ * - All other slots → show SAVED data from slotGrid
+ * 
+ * This eliminates the bug where slotGrid mutations at currentBank/currentSlot
+ * (device's notion) corrupt playingBank/playingSlot (UI's notion) during playback.
+ */
+function getSlotDisplayName(bank: number, slot: number, state: DeviceStateSnapshot): string {
+  // Playing slot during playback → show LIVE data
+  if (state.isPlaying && bank === state.playingBank && slot === state.playingSlot && state.currentGenre) {
+    return formatPatternName(state.currentGenre, state.currentPattern ?? 0);
+  }
+  // All other slots → show SAVED data from grid
+  const info = state.slotGrid[bank]?.[slot];
+  if (info?.isLoaded) {
+    return formatPatternName(info.genreName, info.patternNum);
+  }
+  return "_00";
+}
+
+/**
+ * Update a single slot's pattern name from derived state
+ */
+function renderSlotName(bank: number, slot: number, state: DeviceStateSnapshot): void {
+  const patternEl = document.getElementById(`slot-pattern-${bank}-${slot}`);
+  if (patternEl) {
+    patternEl.textContent = getSlotDisplayName(bank, slot, state);
+  }
+}
+
+/**
  * Handle bank number click
  * 
  * During playback: Use Genre/Pattern (0x93) for seamless transition (no audible gap)
@@ -182,6 +216,10 @@ function handleBankClick(event: Event): void {
       if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
         addOutput(`Seamless switch to ${slotInfo.genreName} Pat-${slotInfo.patternNum + 1}`, "INFO");
         sendPatternChange(slotInfo.genreNum, slotInfo.patternNum);
+        // In Parts mode, also send the per-slot BPM (each slot has its own tempo)
+        if (state.tempoMode === "parts" && slotInfo.tempo > 0) {
+          sendBpmChange(slotInfo.tempo, false, true); // skipStateRequest to avoid state dump during playback
+        }
         // Queue as pending — beat-jump detection will complete the transition
         const isDifferentFromProgress =
           bankIdx !== state.progressBank || slotIdx !== state.progressSlot;
@@ -228,6 +266,10 @@ function handleSlotClick(event: Event): void {
       if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
         addOutput(`Seamless switch to ${slotInfo.genreName} Pat-${slotInfo.patternNum + 1}`, "INFO");
         sendPatternChange(slotInfo.genreNum, slotInfo.patternNum);
+        // In Parts mode, also send the per-slot BPM (each slot has its own tempo)
+        if (state.tempoMode === "parts" && slotInfo.tempo > 0) {
+          sendBpmChange(slotInfo.tempo, false, true); // skipStateRequest to avoid state dump during playback
+        }
         // Queue as pending — beat-jump detection will complete the transition
         const isDifferentFromProgress =
           bankIdx !== state.progressBank || slotIdx !== state.progressSlot;
@@ -391,7 +433,8 @@ export function updateQueuedSlot(
 }
 
 /**
- * Update slot info display for a single slot
+ * Update slot info display for a single slot (all fields including pattern name)
+ * Used only during initial grid creation (createSlotElement) where saved data is correct.
  */
 export function updateSlotInfo(
   bankIdx: number,
@@ -420,8 +463,34 @@ export function updateSlotInfo(
 }
 
 /**
+ * Update only non-pattern properties (timeSig, barLength) from slotGrid data.
+ * Pattern name is ALWAYS rendered via renderSlotName() / getSlotDisplayName()
+ * to respect the live-vs-saved derivation during playback.
+ */
+function updateSlotProperties(
+  bankIdx: number,
+  slotIdx: number,
+  info: SlotInfo
+): void {
+  const timeSigEl = document.getElementById(
+    `slot-timesig-${bankIdx}-${slotIdx}`
+  );
+  const barLengthEl = document.getElementById(
+    `slot-barlength-${bankIdx}-${slotIdx}`
+  );
+
+  if (timeSigEl) {
+    timeSigEl.textContent = info.timeSig;
+  }
+  if (barLengthEl) {
+    barLengthEl.textContent = formatBarLength(info.barLength);
+  }
+}
+
+/**
  * Update ALL slot displays from the slot grid
- * Called when the full grid is loaded from Type 0x69 packet
+ * Called when the full grid is loaded from Type 0x69 packet.
+ * Uses derived renderSlotName() for pattern names (respects live vs saved).
  */
 export function updateAllSlotDisplays(): void {
   const state = getDeviceState();
@@ -431,7 +500,8 @@ export function updateAllSlotDisplays(): void {
     for (let slotIdx = 0; slotIdx < NUM_SLOTS; slotIdx++) {
       const info = state.slotGrid[bankIdx]?.[slotIdx];
       if (info?.isLoaded) {
-        updateSlotInfo(bankIdx, slotIdx, info);
+        renderSlotName(bankIdx, slotIdx, state);
+        updateSlotProperties(bankIdx, slotIdx, info);
         updatedCount++;
       }
     }
@@ -578,14 +648,24 @@ function handleDeviceBankSlotChange(state: DeviceStateSnapshot): boolean {
 }
 
 /**
- * Handle slot grid info change - update current slot display
+ * Handle slot grid info change - update changed slot displays
+ * Uses derived renderSlotName() for pattern name (respects live vs saved),
+ * and updateSlotProperties() for timeSig/barLength (always from slotGrid).
  */
-function handleSlotGridChange(state: DeviceStateSnapshot): void {
-  if (state.currentBank === null || state.currentSlot === null) return;
-
-  const info = state.slotGrid[state.currentBank]?.[state.currentSlot];
-  if (info) {
-    updateSlotInfo(state.currentBank, state.currentSlot, info);
+function handleSlotGridChange(newGrid: SlotInfo[][], prevGrid: SlotInfo[][]): void {
+  const state = getDeviceState();
+  for (let bank = 0; bank < newGrid.length; bank++) {
+    if (newGrid[bank] !== prevGrid[bank]) {
+      for (let slot = 0; slot < newGrid[bank].length; slot++) {
+        if (newGrid[bank][slot] !== prevGrid[bank]?.[slot]) {
+          const info = newGrid[bank][slot];
+          if (info) {
+            renderSlotName(bank, slot, state);
+            updateSlotProperties(bank, slot, info);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -663,7 +743,38 @@ export function subscribeTransportPanel(): void {
 
     // Check slot grid change
     if (state.slotGrid !== prevState.slotGrid) {
-      handleSlotGridChange(state);
+      handleSlotGridChange(state.slotGrid, prevState.slotGrid);
+    }
+
+    // DERIVED DISPLAY PATTERN: Re-render slot names from derived state.
+    // Playing slot shows LIVE data (currentGenre/Pattern), all others show SAVED (slotGrid).
+
+    // Genre/pattern changed → re-render the playing slot's name (live data)
+    if (
+      state.currentGenreNum !== prevState.currentGenreNum ||
+      state.currentPattern !== prevState.currentPattern
+    ) {
+      if (state.playingBank !== null && state.playingSlot !== null) {
+        renderSlotName(state.playingBank, state.playingSlot, state);
+      }
+    }
+
+    // Playing slot changed → re-render BOTH old and new
+    // Old slot reverts to saved data, new slot shows live data
+    if (playingSlotChanged) {
+      if (prevState.playingBank !== null && prevState.playingSlot !== null) {
+        renderSlotName(prevState.playingBank, prevState.playingSlot, state);
+      }
+      if (state.playingBank !== null && state.playingSlot !== null) {
+        renderSlotName(state.playingBank, state.playingSlot, state);
+      }
+    }
+
+    // Playback stopped → revert previously playing slot to saved data
+    if (!state.isPlaying && prevState.isPlaying) {
+      if (prevState.playingBank !== null && prevState.playingSlot !== null) {
+        renderSlotName(prevState.playingBank, prevState.playingSlot, state);
+      }
     }
 
     prevState = { ...state };

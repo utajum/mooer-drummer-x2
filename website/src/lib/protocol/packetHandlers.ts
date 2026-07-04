@@ -369,13 +369,20 @@ function handleBpmChange(packet: Uint8Array, state: DeviceStateSnapshot): void {
 }
 
 /**
- * Generic helper to update a single property on the current slot
+ * Generic helper to update a single property on the current slot.
+ * 
+ * GUARD: Skip during playback. slotGrid is saved data only.
+ * During seamless playback (0x93 path), currentBank/currentSlot still points
+ * to the OLD slot — so property confirmations for the new pattern would
+ * corrupt the old slot's grid entry. Only write when stopped, where
+ * currentBank/currentSlot is always correct (set by 0x91).
  */
 function updateCurrentSlotProperty<K extends keyof SlotInfo>(
   state: DeviceStateSnapshot,
   property: K,
   value: SlotInfo[K]
 ): void {
+  if (state.isPlaying) return;
   if (state.currentBank === null || state.currentSlot === null) return;
 
   const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
@@ -413,38 +420,11 @@ function handleGenrePatternChange(
     }
   }
 
-  // Update the slot grid with this slot's genre/pattern info
-  updateCurrentSlotGenrePattern(state, genreNum, pattern, genre);
-}
-
-/**
- * Update current slot's genre/pattern in the grid
- * (This one has special logic so it's kept separate from the generic helper)
- */
-function updateCurrentSlotGenrePattern(
-  state: DeviceStateSnapshot,
-  genreNum: number,
-  pattern: number,
-  genre: string
-): void {
-  if (state.currentBank === null || state.currentSlot === null) return;
-
-  const existingSlot = state.slotGrid[state.currentBank]?.[state.currentSlot];
-  const timeSig = existingSlot?.timeSig ?? state.currentTimeSig ?? "?/?";
-
-  const slotInfo: SlotInfo = {
-    genreNum,
-    patternNum: pattern,
-    genreName: genre,
-    timeSig,
-    barLength: existingSlot?.barLength ?? 4,
-    tempo: state.currentBpm ?? existingSlot?.tempo ?? 110,
-    isLoaded: true,
-  };
-
-  deviceStore
-    .getState()
-    .setSlotInfo(state.currentBank, state.currentSlot, slotInfo);
+  // DERIVED DISPLAY PATTERN: Do NOT update slotGrid here.
+  // slotGrid is read-only during playback. The playing slot's displayed name
+  // is derived from live state (currentGenre/currentPattern) in transportPanel.ts.
+  // Property confirmations (timeSig, barLength, tempo) still update slotGrid
+  // via updateCurrentSlotProperty() in their respective handlers.
 }
 
 /**
@@ -467,8 +447,11 @@ function handleBankSlotChange(
 
   if (!bankChanged && !slotChanged) return;
 
-  // Always update selection immediately (UI feels responsive)
-  deviceStore.getState().setBankSlot(bank, slot);
+  // Update device's notion of bank/slot only.
+  // Do NOT override selectedBank/selectedSlot — the user may have already
+  // clicked a different slot, and this echo is from a stale/previous click.
+  // UI selection is set directly by the click handlers in transportPanel.ts.
+  deviceStore.getState().setDeviceBankSlot(bank, slot);
 
   // If playing, check if this is a different slot than current progress slot
   // If so, queue as pending — beat-jump detection will complete the transition

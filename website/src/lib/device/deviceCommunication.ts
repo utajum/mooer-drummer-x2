@@ -36,6 +36,11 @@ import { updateStatus, clearDeviceInfo } from "../ui/statusDisplay";
 import { syncDrummerToMidiOut } from "../midi/midiClock";
 
 // =============================================================================
+// Module-level debounce timers
+// =============================================================================
+let stateRequestTimer: ReturnType<typeof setTimeout> | null = null;
+
+// =============================================================================
 // RESULT-BASED API (Recommended)
 // =============================================================================
 // These functions return Result<T, DeviceError> for explicit error handling.
@@ -377,9 +382,12 @@ export async function sendBankSlotChange(
       "SENT"
     );
 
-    // Wait for device to process, then read actual state back
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await sendStateRequest();
+    // Debounce state request — rapid slot clicks coalesce into one state dump
+    if (stateRequestTimer) clearTimeout(stateRequestTimer);
+    stateRequestTimer = setTimeout(async () => {
+      stateRequestTimer = null;
+      await sendStateRequest();
+    }, 150);
   } else {
     logError(result.error, "Send error");
   }

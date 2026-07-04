@@ -136,6 +136,7 @@ export type DeviceStoreActions = {
   setBank: (bank: number) => void;
   setSlot: (slot: number) => void;
   setBankSlot: (bank: number, slot: number) => void;
+  setDeviceBankSlot: (bank: number, slot: number) => void; // Device's notion only, doesn't touch selection
 
   // Slot grid updates
   setSlotInfo: (bank: number, slot: number, info: SlotInfo) => void;
@@ -311,39 +312,19 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       currentPattern,
       currentTimeSig
     ) => {
-      const state = get();
-      // Also update the slot grid if we have a current bank/slot
-      if (state.currentBank !== null && state.currentSlot !== null) {
-        const newGrid = [...state.slotGrid];
-        newGrid[state.currentBank] = [...newGrid[state.currentBank]];
-        const existingSlot = newGrid[state.currentBank][state.currentSlot];
-        newGrid[state.currentBank][state.currentSlot] = {
-          genreNum: currentGenreNum,
-          patternNum: currentPattern,
-          genreName: currentGenre,
-          // Preserve existing timeSig from Type 0x69 - Mode 0x94 will update if needed
-          timeSig: existingSlot?.timeSig ?? currentTimeSig,
-          barLength: existingSlot?.barLength ?? 4,
-          tempo: existingSlot?.tempo ?? state.currentBpm ?? 110,
-          isLoaded: true,
-        };
-        set({
-          currentGenreNum,
-          currentGenre,
-          currentPattern,
-          currentTimeSig,
-          currentBarLength: null,
-          slotGrid: newGrid,
-        });
-      } else {
-        set({
-          currentGenreNum,
-          currentGenre,
-          currentPattern,
-          currentTimeSig,
-          currentBarLength: null,
-        });
-      }
+      // DERIVED DISPLAY PATTERN: Do NOT mutate slotGrid here.
+      // slotGrid is read-only during playback — it only changes from:
+      //   - Type 0x69 initial load (full grid)
+      //   - Property confirmation packets (timeSig, barLength, tempo)
+      // The playing slot's displayed name is derived from live state
+      // (currentGenre/currentPattern) in transportPanel.ts getSlotDisplayName().
+      set({
+        currentGenreNum,
+        currentGenre,
+        currentPattern,
+        currentTimeSig,
+        currentBarLength: null,
+      });
     },
 
     setTimeSig: (currentTimeSig) => set({ currentTimeSig }),
@@ -360,6 +341,16 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
         currentSlot: slot,
         selectedBank: bank,
         selectedSlot: slot,
+      }),
+
+    // Update only the device's notion of bank/slot (from 0x91 echo).
+    // Does NOT touch selectedBank/selectedSlot — the user may have already
+    // clicked elsewhere, and device echoes for stale clicks should not
+    // override the user's current selection.
+    setDeviceBankSlot: (bank, slot) =>
+      set({
+        currentBank: bank,
+        currentSlot: slot,
       }),
 
     setSlotInfo: (bank, slot, info) => {
@@ -461,12 +452,18 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
     // Progress tracking
     setProgressSlot: (progressBank, progressSlot) => {
       // When switching to a new progress slot, pre-seed maxBeat from lookup table
+      // Prefer live state (device has already confirmed genre/pattern via 0x93)
       const state = get();
       let seedMaxBeat = DEFAULT_MAX_BEAT;
       if (progressBank !== null && progressSlot !== null) {
-        const slotInfo = state.slotGrid[progressBank]?.[progressSlot];
-        if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
-          seedMaxBeat = getMaxBeat(slotInfo.genreNum, slotInfo.patternNum);
+        if (state.currentGenreNum !== null && state.currentPattern !== null) {
+          seedMaxBeat = getMaxBeat(state.currentGenreNum, state.currentPattern);
+        } else {
+          // Fallback to slotGrid if live state unavailable (e.g., initial connect)
+          const slotInfo = state.slotGrid[progressBank]?.[progressSlot];
+          if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
+            seedMaxBeat = getMaxBeat(slotInfo.genreNum, slotInfo.patternNum);
+          }
         }
       }
       set({ 
@@ -501,11 +498,16 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       // Switch playing + progress to pending slot
       if (state.pendingPlayingBank !== null && state.pendingPlayingSlot !== null) {
         console.log(`[Progress] Completing transition to Bank ${state.pendingPlayingBank + 1} Slot ${state.pendingPlayingSlot + 1}`);
-        // Pre-seed maxBeat for the new slot (default to 100 if grid data unavailable)
+        // Pre-seed maxBeat: prefer live state (device has already confirmed genre/pattern via 0x93)
         let seedMaxBeat = DEFAULT_MAX_BEAT;
-        const slotInfo = state.slotGrid[state.pendingPlayingBank]?.[state.pendingPlayingSlot];
-        if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
-          seedMaxBeat = getMaxBeat(slotInfo.genreNum, slotInfo.patternNum);
+        if (state.currentGenreNum !== null && state.currentPattern !== null) {
+          seedMaxBeat = getMaxBeat(state.currentGenreNum, state.currentPattern);
+        } else {
+          // Fallback to slotGrid if live state unavailable (shouldn't happen during playback)
+          const slotInfo = state.slotGrid[state.pendingPlayingBank]?.[state.pendingPlayingSlot];
+          if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
+            seedMaxBeat = getMaxBeat(slotInfo.genreNum, slotInfo.patternNum);
+          }
         }
         set({
           // Move playing indicator to new slot
