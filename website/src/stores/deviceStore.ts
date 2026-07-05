@@ -26,19 +26,12 @@ export type SlotInfo = {
   isLoaded: boolean; // Whether this slot's data has been loaded from device
 };
 
-// Pattern metadata from Type 0x69 packet
-// Stores per-pattern default settings (tempo, time sig, bar length)
-// Key format: "genre-pattern" (e.g., "9-5" for Country pattern 5)
-export type PatternMetadata = {
-  genreNum: number;
-  patternNum: number;
-  timeSig: string;
-  barLength: number;
-  tempo: number;
-};
-
 // Slot enumeration state
 export type EnumerationState = "idle" | "running" | "complete" | "error";
+
+// Save command lifecycle (SAVE button feedback)
+// idle -> saving (0x9C sent) -> saved (0x9C confirmation) | failed (timeout/error)
+export type SaveStatus = "idle" | "saving" | "saved" | "failed";
 
 export type DeviceStoreState = {
   // WebHID device reference
@@ -77,10 +70,6 @@ export type DeviceStoreState = {
   // CORRECTED: Device has 11 banks, not 7
   slotGrid: SlotInfo[][];
 
-  // Pattern metadata from Type 0x69 (per-pattern settings)
-  // Key format: "genre-pattern" (e.g., "9-5" for Country pattern 5)
-  patternMetadata: Map<string, PatternMetadata>;
-
   // Slot enumeration state (for populating grid on connect)
   enumerationState: EnumerationState;
   enumerationProgress: number; // 0-77 (number of slots queried)
@@ -95,6 +84,18 @@ export type DeviceStoreState = {
   playingBank: number | null;
   playingSlot: number | null;
   playingProgress: number; // 0-100 percentage (legacy, kept for compatibility)
+
+  // AUDIBLE pattern snapshot - what is actually sounding right now.
+  // During a pending transition, currentGenre/currentPattern describe the QUEUED
+  // pattern (0x93 echo arrives immediately), while the old pattern keeps sounding
+  // until the beat wraps. The playing slot's card must display THESE values,
+  // never the queued ones - otherwise the old card flashes the next pattern name.
+  playingGenreNum: number | null;
+  playingPatternNum: number | null;
+  playingGenreName: string | null;
+
+  // Save command lifecycle (drives SAVE button feedback)
+  saveStatus: SaveStatus;
 
   // Pending slot (queued to play when current pattern ends - yellow indicator)
   // When user clicks a new slot while playing, it's queued here
@@ -144,18 +145,6 @@ export type DeviceStoreActions = {
   populateSlotGrid: (grid: SlotInfo[][]) => void;
   markSlotLoaded: (bank: number, slot: number) => void;
 
-  // Pattern metadata updates (from Type 0x69)
-  setPatternMetadata: (
-    genreNum: number,
-    patternNum: number,
-    meta: Omit<PatternMetadata, "genreNum" | "patternNum">
-  ) => void;
-  getPatternMetadata: (
-    genreNum: number,
-    patternNum: number
-  ) => PatternMetadata | undefined;
-  clearPatternMetadata: () => void;
-
   // Slot enumeration
   setEnumerationState: (state: EnumerationState) => void;
   setEnumerationProgress: (progress: number) => void;
@@ -170,6 +159,17 @@ export type DeviceStoreActions = {
   // Playing state (green indicator - only changes on beat jump)
   setPlayingBankSlot: (bank: number | null, slot: number | null) => void;
   setPlayingProgress: (progress: number) => void;
+
+  // Audible pattern snapshot (what is sounding right now)
+  setPlayingPatternSnapshot: (
+    genreNum: number,
+    patternNum: number,
+    genreName: string
+  ) => void;
+  clearPlayingPatternSnapshot: () => void;
+
+  // Save lifecycle
+  setSaveStatus: (status: SaveStatus) => void;
 
   // Pending playing slot (yellow indicator - queued to play next)
   setPendingPlayingBankSlot: (bank: number | null, slot: number | null) => void;
@@ -232,7 +232,6 @@ const initialState: DeviceStoreState = {
   currentSlot: null,
   tempoMode: "global", // Default to Global tempo mode
   slotGrid: createDefaultSlotGrid(),
-  patternMetadata: new Map(),
   enumerationState: "idle",
   enumerationProgress: 0,
   enumerationTotal: NUM_BANKS * NUM_SLOTS, // 77
@@ -241,6 +240,10 @@ const initialState: DeviceStoreState = {
   playingBank: null,
   playingSlot: null,
   playingProgress: 0,
+  playingGenreNum: null,
+  playingPatternNum: null,
+  playingGenreName: null,
+  saveStatus: "idle",
   pendingPlayingBank: null,
   pendingPlayingSlot: null,
   progressBank: null,
@@ -393,29 +396,6 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       }
     },
 
-    // Pattern metadata (from Type 0x69)
-    setPatternMetadata: (genreNum, patternNum, meta) => {
-      const state = get();
-      const key = `${genreNum}-${patternNum}`;
-      const newMap = new Map(state.patternMetadata);
-      newMap.set(key, {
-        genreNum,
-        patternNum,
-        ...meta,
-      });
-      set({ patternMetadata: newMap });
-    },
-
-    getPatternMetadata: (genreNum, patternNum) => {
-      const state = get();
-      const key = `${genreNum}-${patternNum}`;
-      return state.patternMetadata.get(key);
-    },
-
-    clearPatternMetadata: () => {
-      set({ patternMetadata: new Map() });
-    },
-
     // Slot enumeration
     setEnumerationState: (enumerationState) => set({ enumerationState }),
 
@@ -441,6 +421,21 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
     },
 
     setPlayingProgress: (playingProgress) => set({ playingProgress }),
+
+    setPlayingPatternSnapshot: (
+      playingGenreNum,
+      playingPatternNum,
+      playingGenreName
+    ) => set({ playingGenreNum, playingPatternNum, playingGenreName }),
+
+    clearPlayingPatternSnapshot: () =>
+      set({
+        playingGenreNum: null,
+        playingPatternNum: null,
+        playingGenreName: null,
+      }),
+
+    setSaveStatus: (saveStatus) => set({ saveStatus }),
 
     setPendingPlayingBankSlot: (pendingPlayingBank, pendingPlayingSlot) => {
       set({ pendingPlayingBank, pendingPlayingSlot });
@@ -498,21 +493,35 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       // Switch playing + progress to pending slot
       if (state.pendingPlayingBank !== null && state.pendingPlayingSlot !== null) {
         console.log(`[Progress] Completing transition to Bank ${state.pendingPlayingBank + 1} Slot ${state.pendingPlayingSlot + 1}`);
-        // Pre-seed maxBeat: prefer live state (device has already confirmed genre/pattern via 0x93)
+        // Pre-seed maxBeat + audible snapshot: prefer live state
+        // (device has already confirmed the queued genre/pattern via 0x93)
         let seedMaxBeat = DEFAULT_MAX_BEAT;
+        let snapGenreNum = state.playingGenreNum;
+        let snapPatternNum = state.playingPatternNum;
+        let snapGenreName = state.playingGenreName;
         if (state.currentGenreNum !== null && state.currentPattern !== null) {
           seedMaxBeat = getMaxBeat(state.currentGenreNum, state.currentPattern);
+          snapGenreNum = state.currentGenreNum;
+          snapPatternNum = state.currentPattern;
+          snapGenreName = state.currentGenre;
         } else {
           // Fallback to slotGrid if live state unavailable (shouldn't happen during playback)
           const slotInfo = state.slotGrid[state.pendingPlayingBank]?.[state.pendingPlayingSlot];
           if (slotInfo && slotInfo.genreNum >= 0 && slotInfo.patternNum >= 0) {
             seedMaxBeat = getMaxBeat(slotInfo.genreNum, slotInfo.patternNum);
+            snapGenreNum = slotInfo.genreNum;
+            snapPatternNum = slotInfo.patternNum;
+            snapGenreName = slotInfo.genreName;
           }
         }
         set({
           // Move playing indicator to new slot
           playingBank: state.pendingPlayingBank,
           playingSlot: state.pendingPlayingSlot,
+          // The queued pattern is now the audible one
+          playingGenreNum: snapGenreNum,
+          playingPatternNum: snapPatternNum,
+          playingGenreName: snapGenreName,
           // Move progress to new slot
           progressBank: state.pendingPlayingBank,
           progressSlot: state.pendingPlayingSlot,
@@ -530,13 +539,6 @@ export const deviceStore = createStore<DeviceStoreState & DeviceStoreActions>(
       set({
         ...initialState,
         slotGrid: createDefaultSlotGrid(),
-        patternMetadata: new Map(),
-        pendingPlayingBank: null,
-        pendingPlayingSlot: null,
-        progressBank: null,
-        progressSlot: null,
-        progressValue: 0,
-        progressMaxBeat: 0,
       }),
   })
 );

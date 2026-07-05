@@ -62,14 +62,20 @@ export function getSelectedOutput(): Result<MIDIOutput, MidiError> {
 
 /**
  * Send a MIDI message (Result-based)
+ * @param timestamp - Optional DOMHighResTimeStamp (performance.now() time
+ *   origin) at which the message should be sent. Timestamps in the past
+ *   (or omitted) send immediately. Used for lookahead clock scheduling.
  */
-export function sendMIDI(data: number | number[]): Result<void, MidiError> {
+export function sendMIDI(
+  data: number | number[],
+  timestamp?: number
+): Result<void, MidiError> {
   const outputResult = getSelectedOutput();
   if (!outputResult.ok) return outputResult;
 
   try {
     const message = Array.isArray(data) ? data : [data];
-    outputResult.value.send(message);
+    outputResult.value.send(message, timestamp);
     return Ok(undefined);
   } catch (e) {
     return Err(midiError("SEND_FAILED", "Failed to send MIDI message", e));
@@ -291,9 +297,10 @@ export function sendMIDIStop(): Result<void, MidiError> {
 /**
  * Send MIDI Clock message (0xF8)
  * Note: No logging for clock messages (too frequent)
+ * @param timestamp - Optional scheduled send time (lookahead scheduling)
  */
-export function sendMIDIClock(): void {
-  sendMIDI(MIDI_CLOCK);
+export function sendMIDIClock(timestamp?: number): void {
+  sendMIDI(MIDI_CLOCK, timestamp);
 }
 
 /**

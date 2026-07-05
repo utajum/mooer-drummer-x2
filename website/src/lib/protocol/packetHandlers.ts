@@ -13,6 +13,7 @@ import {
   BAR_LENGTHS,
   BAR_CODE_MAP,
   GENRES,
+  ModeCode,
   STATE_STOPPED,
   STATE_RUNNING,
   STATE_BPM_CHANGE,
@@ -28,7 +29,7 @@ import {
   MAX_PATTERN_INDEX,
 } from "./constants";
 import { syncDrummerToMidiOut, sendMIDISongPosition } from "../midi/midiClock";
-import { getMaxBeat } from "./patternLengths";
+import { getMaxBeat, DEFAULT_MAX_BEAT } from "./patternLengths";
 
 // Re-export the pure parser for use in other modules
 export {
@@ -54,6 +55,121 @@ let slotGridDataBuffer: number[] = [];
 // Flag to track if we've parsed the slot grid from Type 0x69
 let slotGridParsed = false;
 
+// =============================================================================
+// SAVE VERIFICATION
+// =============================================================================
+// The device does not reliably acknowledge SAVE (0x9C), so we verify saves
+// against the fresh Type 0x69 grid dump that follows the post-save state
+// request: if the device's current slot now reports the values we asked it
+// to persist, the save worked.
+
+type SaveExpectation = {
+  bank: number;
+  slot: number;
+  genreNum: number | null;
+  patternNum: number | null;
+  tempo: number | null; // Only checked in Parts mode (per-slot tempo)
+  retriesLeft: number; // Extra grid dumps to consult before failing
+};
+
+let pendingSaveExpectation: SaveExpectation | null = null;
+
+/** Slot-record tempo byte can only encode 0..255 - can't verify above that */
+const SLOT_TEMPO_BYTE_MAX = 255;
+
+/** How many additional grid dumps a mismatch is allowed before failing */
+const SAVE_VERIFY_RETRIES = 2;
+
+/**
+ * Snapshot the values a SAVE is expected to persist (call right before the
+ * post-save state request). Verified against the next full grid dump.
+ */
+export function armSaveVerification(): void {
+  const state = getDeviceState();
+  if (state.currentBank === null || state.currentSlot === null) {
+    pendingSaveExpectation = null;
+    return;
+  }
+  pendingSaveExpectation = {
+    bank: state.currentBank,
+    slot: state.currentSlot,
+    genreNum: state.currentGenreNum,
+    patternNum: state.currentPattern,
+    // Slot record's tempo byte is a single byte (0..255) - values above
+    // that (extended range up to 360) cannot round-trip through the dump,
+    // so skip tempo verification for them.
+    tempo:
+      state.tempoMode === "parts" &&
+      state.currentBpm !== null &&
+      state.currentBpm <= SLOT_TEMPO_BYTE_MAX
+        ? state.currentBpm
+        : null,
+    retriesLeft: SAVE_VERIFY_RETRIES,
+  };
+}
+
+/**
+ * Discard any pending SAVE verification (e.g. on timeout).
+ */
+export function clearSaveVerification(): void {
+  pendingSaveExpectation = null;
+}
+
+/**
+ * Whether a SAVE is still awaiting confirmation (drives retry scheduling).
+ */
+export function isSaveVerificationPending(): boolean {
+  return pendingSaveExpectation !== null;
+}
+
+/**
+ * Verify an in-flight SAVE against a freshly parsed grid dump.
+ * Match -> saved. Mismatch -> keep the expectation armed for another dump;
+ * only fail after exhausting retries. Truthful even without a device ack.
+ */
+function verifyPendingSave(grid: SlotInfo[][]): void {
+  const expected = pendingSaveExpectation;
+  if (!expected) return;
+
+  // Already resolved (e.g. Type 0x01 Mode 0x9C echo arrived first)
+  if (getDeviceState().saveStatus !== "saving") {
+    pendingSaveExpectation = null;
+    return;
+  }
+
+  const entry = grid[expected.bank]?.[expected.slot];
+  if (!entry?.isLoaded) return; // Can't verify this dump - let the timeout decide
+
+  const genreOk =
+    expected.genreNum === null || entry.genreNum === expected.genreNum;
+  const patternOk =
+    expected.patternNum === null || entry.patternNum === expected.patternNum;
+  const tempoOk = expected.tempo === null || entry.tempo === expected.tempo;
+
+  if (genreOk && patternOk && tempoOk) {
+    pendingSaveExpectation = null;
+    deviceStore.getState().setSaveStatus("saved");
+    return;
+  }
+
+  // Flash writes can lag the first post-save dump. Keep the expectation
+  // armed until the retry budget runs out - each subsequent state request
+  // (scheduled by tempoModeControl) gives us another dump to check.
+  if (expected.retriesLeft > 0) {
+    pendingSaveExpectation = { ...expected, retriesLeft: expected.retriesLeft - 1 };
+    console.debug(
+      `[Save] Grid mismatch, ${expected.retriesLeft} retries left ` +
+        `(expected genre=${expected.genreNum} pattern=${expected.patternNum} ` +
+        `tempo=${expected.tempo}; got genre=${entry.genreNum} ` +
+        `pattern=${entry.patternNum} tempo=${entry.tempo})`
+    );
+    return;
+  }
+
+  pendingSaveExpectation = null;
+  deviceStore.getState().setSaveStatus("failed");
+}
+
 /**
  * Handle incoming HID input report
  */
@@ -76,6 +192,9 @@ export function handlePacket(packet: Uint8Array): void {
   const type = packet[2];
 
   switch (type) {
+    case 0x01:
+      handleTypeOnePacket(packet);
+      break;
     case 0x31:
       handleDeviceInfo(packet);
       break;
@@ -88,7 +207,39 @@ export function handlePacket(packet: Uint8Array): void {
     case 0x69:
       handleExtendedStatus(packet);
       break;
+    default:
+      // Unknown packet type - log for protocol discovery
+      console.debug(
+        `[Packet] Unknown type 0x${type.toString(16)}:`,
+        Array.from(packet.slice(0, 12))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join(" ")
+      );
+      break;
   }
+}
+
+/**
+ * Handle Type 0x01 packets FROM the device.
+ *
+ * The device echoes host commands back (write-to-read protocol pattern).
+ * A Mode 0x9C echo acknowledges the SAVE command - the Windows app's
+ * analysisCurrentSave() parses "mode 0x9C packets", and NO Type 0x03
+ * confirmation was ever observed on real hardware (the docs' response
+ * table was wrong).
+ */
+function handleTypeOnePacket(packet: Uint8Array): void {
+  if (packet.length < 5) return;
+  const mode = packet[4];
+
+  if (mode === ModeCode.SaveConfirm) {
+    deviceStore.getState().setSaveStatus("saved");
+    return;
+  }
+
+  console.debug(
+    `[Type 0x01] Unhandled mode 0x${mode.toString(16)} byte5=${packet[5]}`
+  );
 }
 
 /**
@@ -99,6 +250,7 @@ function handleDeviceInfo(packet: Uint8Array): void {
   // Reset slot grid buffer on new connection
   slotGridDataBuffer = [];
   slotGridParsed = false;
+  clearSaveVerification();
   deviceStore.getState().setEnumerationState("idle");
   deviceStore.getState().setEnumerationProgress(0);
 
@@ -151,18 +303,14 @@ function handleTempoModeStatus(packet: Uint8Array, stateByte: number): boolean {
 /**
  * Handle initial state during device connection
  */
-function handleInitialState(stateByte: number): void {
+function handleInitialState(reportedState: "RUNNING" | "STOPPED"): void {
   const state = getDeviceState();
 
   if (state.currentState !== null) {
     return; // State already set
   }
 
-  if (stateByte === STATE_STOPPED) {
-    deviceStore.getState().setState("STOPPED");
-  } else if (stateByte === STATE_RUNNING) {
-    deviceStore.getState().setState("RUNNING");
-  }
+  deviceStore.getState().setState(reportedState);
 }
 
 /**
@@ -175,12 +323,21 @@ function handleInitialState(stateByte: number): void {
  * - STOPPED: If no pending slot, this is a real stop — clear everything
  * - RUNNING: If pending slot exists (resuming after 0x91 stop), let beat-jump handle it
  * - RUNNING: If no pending slot, this is a fresh start — set playing/progress to selected slot
+ *
+ * @param reportedState - Transport state derived from the packet
+ *   (0x95 beat record = RUNNING; 0x92 transport record: byte5 01/00)
+ * @param beatPos - Beat position (only meaningful for 0x95 beat records)
+ * @param isBeatRecord - true for 0x95 records (enables stale-packet guard)
  */
-function handleStateChange(stateByte: number, beatPos: number): boolean {
+function handleStateChange(
+  reportedState: "RUNNING" | "STOPPED",
+  beatPos: number,
+  isBeatRecord: boolean
+): boolean {
   const state = getDeviceState();
 
-  // Handle STOPPED state (0x92)
-  if (stateByte === STATE_STOPPED && state.currentState === "RUNNING") {
+  // Handle STOPPED state
+  if (reportedState === "STOPPED" && state.currentState === "RUNNING") {
     deviceStore.getState().setState("STOPPED");
     
     // If there's a pending slot, this STOP is from a Bank/Slot (0x91) change
@@ -194,17 +351,23 @@ function handleStateChange(stateByte: number, beatPos: number): boolean {
     // Real stop (no pending slot) - clear everything
     console.log(`[Progress] Real stop - clearing all`);
     deviceStore.getState().setPlayingBankSlot(null, null);
+    deviceStore.getState().clearPlayingPatternSnapshot();
     deviceStore.getState().clearPendingPlayingBankSlot();
     deviceStore.getState().clearProgress();
+    deviceStore.getState().setBeatPosition(0);
     
     syncDrummerToMidiOut();
     return false;
   }
 
-  // Handle RUNNING state (0x95)
-  if (stateByte === STATE_RUNNING && state.currentState === "STOPPED") {
+  // Handle RUNNING state
+  if (reportedState === "RUNNING" && state.currentState === "STOPPED") {
+    // Stale-packet guard applies only to beat records: a 0x95 with beat 0
+    // right after a stop is a leftover, not a restart. Transport records
+    // (0x92/01) carry an explicit play flag - trust them.
     const prevBeatPos = state.beatPosition ?? 0;
-    const isReallyPlaying = beatPos > 0 || beatPos > prevBeatPos;
+    const isReallyPlaying =
+      !isBeatRecord || beatPos > 0 || beatPos > prevBeatPos;
 
     if (isReallyPlaying) {
       deviceStore.getState().setState("RUNNING");
@@ -226,6 +389,7 @@ function handleStateChange(stateByte: number, beatPos: number): boolean {
         console.log(`[Progress] Fresh start - Bank ${playBank + 1} Slot ${playSlot + 1}`);
         deviceStore.getState().setPlayingBankSlot(playBank, playSlot);
         deviceStore.getState().setProgressSlot(playBank, playSlot);
+        seedPlayingPatternSnapshot(state, playBank, playSlot);
       }
 
       syncDrummerToMidiOut();
@@ -236,6 +400,38 @@ function handleStateChange(stateByte: number, beatPos: number): boolean {
   }
 
   return false;
+}
+
+/**
+ * Seed the audible-pattern snapshot (what is sounding right now).
+ * Prefer live state (device confirmed via 0x93), fall back to the slot's
+ * saved grid data (e.g., connect-while-playing before any 0x93 arrived).
+ */
+function seedPlayingPatternSnapshot(
+  state: DeviceStateSnapshot,
+  bank: number,
+  slot: number
+): void {
+  if (
+    state.currentGenreNum !== null &&
+    state.currentPattern !== null &&
+    state.currentGenre
+  ) {
+    deviceStore
+      .getState()
+      .setPlayingPatternSnapshot(
+        state.currentGenreNum,
+        state.currentPattern,
+        state.currentGenre
+      );
+    return;
+  }
+  const info = state.slotGrid[bank]?.[slot];
+  if (info && info.genreNum >= 0 && info.patternNum >= 0) {
+    deviceStore
+      .getState()
+      .setPlayingPatternSnapshot(info.genreNum, info.patternNum, info.genreName);
+  }
 }
 
 /**
@@ -264,10 +460,25 @@ function handleBeatPositionUpdate(beatPos: number): void {
       // Beat jumped back with no pending slot → normal pattern loop
       // Calibrate progressMaxBeat from the observed wrap point
       // This auto-corrects any wrong lookup table values after one full cycle
+      //
+      // PLAUSIBILITY GUARD: all 121 patterns wrap at 98-100. Wraps observed
+      // at other values (e.g. 94, 95) come from mid-pattern boundaries during
+      // seamless transitions where the pending clear happened just before
+      // this branch. Reject implausible jumps to avoid the progress bar
+      // ratcheting between 94 and 100 on every cycle.
       const calibratedMax = prevBeatPos + 1;
-      if (calibratedMax !== state.progressMaxBeat) {
+      const currentMax = state.progressMaxBeat > 0 ? state.progressMaxBeat : DEFAULT_MAX_BEAT;
+      const plausible =
+        calibratedMax >= currentMax - 2 && calibratedMax <= currentMax + 2;
+
+      if (calibratedMax !== state.progressMaxBeat && plausible) {
         console.log(`[Progress] Calibrated maxBeat: ${state.progressMaxBeat} → ${calibratedMax}`);
         deviceStore.getState().setProgressMaxBeat(calibratedMax);
+      } else if (!plausible) {
+        console.debug(
+          `[Progress] Ignored implausible wrap: ${prevBeatPos} → ${beatPos} ` +
+            `(current maxBeat=${state.progressMaxBeat})`
+        );
       }
     }
   }
@@ -284,6 +495,7 @@ function handleBeatPositionUpdate(beatPos: number): void {
       if (currentState.playingBank === null) {
         console.log(`[Progress] Init playing slot from device state: Bank ${bank + 1} Slot ${slot + 1}`);
         deviceStore.getState().setPlayingBankSlot(bank, slot);
+        seedPlayingPatternSnapshot(currentState, bank, slot);
       }
       console.log(`[Progress] Setting progress slot: Bank ${bank + 1} Slot ${slot + 1}`);
       deviceStore.getState().setProgressSlot(bank, slot);
@@ -308,12 +520,21 @@ function handleBeatPositionUpdate(beatPos: number): void {
  * Handle Type 0x02: Status packet
  * Contains running state, beat position, time signature, bar length
  * Also handles Mode 0x9A for tempo mode status
+ *
+ * RECORD SEMANTICS (confirmed on hardware, 2026-07-04):
+ * - Mode 0x95 = beat-position record: only sent while RUNNING, byte5 = beat
+ * - Mode 0x92 = TRANSPORT record: byte5 is the play flag (01 = RUNNING,
+ *   00 = STOPPED). This mirrors the PLAY/STOP commands, which are literally
+ *   the same record written host->device (write-to-read pattern like 0x9A).
+ *
+ * Treating every 0x92 as STOPPED made each state request during playback
+ * flap STOPPED->RUNNING, spraying MIDI Stop/Start at external gear.
  */
 function handleStatusPacket(packet: Uint8Array): void {
   if (packet.length < 9) return;
 
   const stateByte = packet[4];
-  const beatPos = packet[5];
+  const byte5 = packet[5];
   const timeSigByte = packet[8];
 
   // Check for tempo mode status packet (Mode 0x9A) - handled by helper
@@ -321,20 +542,39 @@ function handleStatusPacket(packet: Uint8Array): void {
     return;
   }
 
+  // Derive the reported transport state
+  const isBeatRecord = stateByte === STATE_RUNNING;
+  let reportedState: "RUNNING" | "STOPPED";
+  if (isBeatRecord) {
+    reportedState = "RUNNING";
+  } else if (stateByte === STATE_STOPPED) {
+    reportedState = byte5 === 0x01 ? "RUNNING" : "STOPPED";
+  } else {
+    // Unknown status mode - log for protocol discovery
+    console.debug(
+      `[Status] Unknown mode 0x${stateByte.toString(16)} byte5=${byte5}`
+    );
+    return;
+  }
+  const beatPos = isBeatRecord ? byte5 : 0;
+
   const state = getDeviceState();
 
-  // Parse state: 0x92 = STOPPED, 0x95 = RUNNING
   if (state.connectionComplete) {
     // After init complete: handle actual state changes
-    const shouldIgnore = handleStateChange(stateByte, beatPos);
+    const shouldIgnore = handleStateChange(reportedState, beatPos, isBeatRecord);
     if (shouldIgnore) return;
   } else {
     // During init: only set state once
-    handleInitialState(stateByte);
+    handleInitialState(reportedState);
   }
 
-  // Update beat position and detect pattern loop for MIDI resync
-  handleBeatPositionUpdate(beatPos);
+  // Beat position updates come ONLY from beat records (0x95).
+  // byte5 of a transport record is the play flag - feeding it into
+  // beat-jump detection caused false jumps/transitions.
+  if (isBeatRecord) {
+    handleBeatPositionUpdate(beatPos);
+  }
 
   // Extract bar length (upper 2 bits of byte 8)
   // Only read bar length if we haven't set it yet
@@ -396,6 +636,19 @@ function updateCurrentSlotProperty<K extends keyof SlotInfo>(
 
 /**
  * Handle Mode 0x93: Genre/Pattern change
+ *
+ * Live state (currentGenre/currentPattern) always tracks the device's latest
+ * confirmed values. The AUDIBLE snapshot (playingGenreNum/playingPatternNum)
+ * only follows when there is NO pending transition:
+ *   - pending exists: the 0x93 echo describes the QUEUED pattern; the old one
+ *     keeps sounding until the beat wraps. completeTransition() promotes the
+ *     snapshot then. Updating it here caused the "old card flashes the next
+ *     pattern name" bug.
+ *   - no pending (pedal knob change): update the snapshot immediately.
+ *
+ * When STOPPED: write the change into slotGrid at the device's current slot
+ * (currentBank/currentSlot is reliable when stopped - set by 0x91), so edits
+ * are visible on the grid card immediately.
  */
 function handleGenrePatternChange(
   packet: Uint8Array,
@@ -405,26 +658,62 @@ function handleGenrePatternChange(
   const pattern = packet[6];
   const genre = GENRES[genreNum] || "Unknown";
 
+  const hasPending =
+    state.pendingPlayingBank !== null && state.pendingPlayingSlot !== null;
+
   if (genreNum !== state.currentGenreNum || pattern !== state.currentPattern) {
     const currentTimeSig = state.currentTimeSig ?? "?/?";
     deviceStore
       .getState()
       .setGenrePattern(genreNum, genre, pattern, currentTimeSig);
 
-    // If playing, update progressMaxBeat for the new genre/pattern immediately
-    // This handles pattern changes from physical device knobs
-    if (state.isPlaying && state.progressBank !== null) {
-      const newMax = getMaxBeat(genreNum, pattern);
-      console.log(`[Progress] Genre/pattern changed during playback → maxBeat: ${state.progressMaxBeat} → ${newMax}`);
-      deviceStore.getState().setProgressMaxBeat(newMax);
+    // Pedal-knob change during playback (no queued transition):
+    // the audible pattern changes in place - update snapshot + maxBeat now.
+    // With a pending transition, completeTransition() handles both on wrap.
+    if (state.isPlaying && !hasPending) {
+      deviceStore
+        .getState()
+        .setPlayingPatternSnapshot(genreNum, pattern, genre);
+
+      if (state.progressBank !== null) {
+        const newMax = getMaxBeat(genreNum, pattern);
+        console.log(`[Progress] Genre/pattern changed during playback → maxBeat: ${state.progressMaxBeat} → ${newMax}`);
+        deviceStore.getState().setProgressMaxBeat(newMax);
+      }
     }
   }
 
-  // DERIVED DISPLAY PATTERN: Do NOT update slotGrid here.
-  // slotGrid is read-only during playback. The playing slot's displayed name
-  // is derived from live state (currentGenre/currentPattern) in transportPanel.ts.
-  // Property confirmations (timeSig, barLength, tempo) still update slotGrid
-  // via updateCurrentSlotProperty() in their respective handlers.
+  // When stopped, reflect the edit in the slot grid so the card updates.
+  // (During playback slotGrid stays read-only - currentBank/currentSlot may
+  // point at the OLD slot after a seamless 0x93 switch.)
+  if (
+    !state.isPlaying &&
+    state.currentBank !== null &&
+    state.currentSlot !== null
+  ) {
+    const existingSlot =
+      state.slotGrid[state.currentBank]?.[state.currentSlot];
+
+    // Only write when something actually changed - state dumps repeat 0x93
+    // echoes and identical writes would churn the grid (and subscribers)
+    const changed =
+      !existingSlot?.isLoaded ||
+      existingSlot.genreNum !== genreNum ||
+      existingSlot.patternNum !== pattern;
+
+    if (changed) {
+      deviceStore.getState().setSlotInfo(state.currentBank, state.currentSlot, {
+        genreNum,
+        patternNum: pattern,
+        genreName: genre,
+        // Preserve properties confirmed separately (0x94/0x97/0x96 follow)
+        timeSig: existingSlot?.timeSig ?? state.currentTimeSig ?? "?/?",
+        barLength: existingSlot?.barLength ?? 4,
+        tempo: existingSlot?.tempo ?? state.currentBpm ?? 0,
+        isLoaded: true,
+      });
+    }
+  }
 }
 
 /**
@@ -529,6 +818,18 @@ function handleSettingsPacket(packet: Uint8Array): void {
     case STATE_BAR_LENGTH_CONFIRM:
       handleBarLengthConfirm(packet, state);
       break;
+    case ModeCode.SaveConfirm:
+      // Device acknowledged the SAVE (0x9C) command.
+      // Logging happens via packetLogger (saveStatus subscription).
+      deviceStore.getState().setSaveStatus("saved");
+      break;
+    default:
+      // Unknown settings mode - log for protocol discovery (docs may be wrong
+      // about e.g. the SAVE confirmation byte; this catches reality)
+      console.debug(
+        `[Settings] Unknown mode 0x${mode.toString(16)} byte5=${packet[5]} byte6=${packet[6]}`
+      );
+      break;
   }
 }
 
@@ -580,6 +881,13 @@ function handleExtendedStatus(packet: Uint8Array): void {
 
   // Extract slot data (starts at byte 6)
   // In a 64-byte packet with 6-byte header, we have 58 bytes of slot data
+  //
+  // Once a full grid has been parsed, further 0x69 dumps are IGNORED
+  // (prevents unbounded buffer growth - the device re-dumps on every state
+  // request). To refresh the grid from the device (e.g. after SAVE or preset
+  // import), call resetSlotGridBuffer() before requesting state.
+  if (slotGridParsed) return;
+
   const slotData = packet.slice(6);
   if (slotData.length > 0) {
     // Accumulate slot data in buffer
@@ -587,18 +895,27 @@ function handleExtendedStatus(packet: Uint8Array): void {
 
     // Try to parse the complete slot grid (need at least 77 * 8 = 616 bytes)
     // But the data may span multiple USB HID reports
-    if (slotGridDataBuffer.length >= 8 && !slotGridParsed) {
+    if (slotGridDataBuffer.length >= 8) {
       parseAndStoreSlotGrid(slotGridDataBuffer);
     }
   }
 }
 
 /**
- * Reset the slot grid data buffer (call on disconnect or reconnect)
+ * Reset the slot grid data buffer and re-arm grid parsing.
+ *
+ * Call on disconnect/reconnect, AND whenever a fresh grid dump should be
+ * accepted from the device (after SAVE, after preset import) - followed by
+ * a state request (Type 0x02 Mode 0x90) which makes the device re-send the
+ * full Type 0x69 grid.
  */
 export function resetSlotGridBuffer(): void {
   slotGridDataBuffer = [];
   slotGridParsed = false;
+  // NOTE: pendingSaveExpectation is intentionally preserved - retries reset
+  // the buffer between dumps but must keep the expectation armed. Callers
+  // that need to drop the expectation (disconnect, timeout) call
+  // clearSaveVerification() explicitly.
 }
 
 /**
@@ -708,6 +1025,9 @@ function parseAndStoreSlotGrid(data: number[]): void {
     deviceStore.getState().setEnumerationState("complete"); // Triggers subscribers
 
     slotGridParsed = true;
+
+    // If a SAVE is awaiting confirmation, verify it against this fresh dump
+    verifyPendingSave(grid);
   } else if (slots.length > 0) {
     // Partial data - update progress but keep waiting for more
     deviceStore.getState().setEnumerationState("running");

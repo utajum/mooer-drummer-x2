@@ -182,19 +182,19 @@ Field   │ Magic │Typ│Res│Mod│  CRC  │  Padding    │
 - **Byte 2**: Packet type `0x01`
 - **Byte 3**: Reserved `0x00`
 - **Byte 4**: Mode byte `0x9C` (SAVE)
-- **Bytes 5-6**: CRC-16 checksum `0x8A 0xFA` (little-endian: `0xFA8A`)
+- **Bytes 5-6**: CRC-16 checksum `0x8A 0xFA` (big-endian `[crc_hi, crc_lo]`: `0x8AFA`)
 - **Bytes 7-63**: Padding (zeros)
 
 **Key Characteristics**:
 - **Stateless**: No parameters - same packet every time regardless of what changed
-- **Fixed CRC**: Always `0xFA8A` since there are no variable parameters
+- **Fixed CRC**: Always `0x8AFA` since there are no variable parameters
 - **Saves ALL pending changes**: Device buffers changes; SAVE persists them all at once
 
 **CRC Calculation**:
 ```
 CRC input: [0x01, 0x00, 0x9C]
-CRC-16/GENIBUS result: 0xFA8A
-Bytes in packet: 0x8A, 0xFA (little-endian)
+CRC-16 result (poly=0x1021, init=0x0000, xor_out=0xFFFF): 0x8AFA
+Bytes in packet: 0x8A, 0xFA (big-endian [crc_hi, crc_lo], same as Type 0x03 commands)
 ```
 
 **Complete Packet** (64 bytes):
@@ -227,6 +227,13 @@ device.write(SAVE_PACKET)
 - 3 identical packets in `save detection..dmslog8` (user pressed SAVE multiple times)
 - 1 identical packet in tempo change capture at offset `0x29270`
 - All 4 packets byte-for-byte identical confirms stateless nature
+
+**Device Response** — **CORRECTED 2026-07-04 (hardware-tested)**:
+- **NO Type 0x03 Mode 0x9C confirmation is sent** (earlier response table was wrong)
+- The Windows app's `analysisCurrentSave()` parses "mode 0x9C packets" — if an
+  acknowledgment exists it is a **Type 0x01 Mode 0x9C echo** of the command
+- Reliable verification: request device state after SAVE and compare the fresh
+  Type 0x69 grid dump against the values you asked the device to persist
 
 ---
 
@@ -491,8 +498,17 @@ Field   │ Magic │Typ│Res│Sta│Frm│  CRC  │TS│??│
 ```
 
 **Fields**:
-- **Byte 4 (State)**: `0x95` = RUNNING, `0x92` = STOPPED
-- **Byte 5 (Beat Position)**: Beat position counter (0-99), increments during playback, wraps based on pattern length
+- **Byte 4 (Record Mode)** — **CORRECTED 2026-07-04 (hardware-verified)**:
+  - `0x95` = **beat-position record**: only sent while RUNNING, byte 5 = beat counter
+  - `0x92` = **transport record**: byte 5 is the PLAY FLAG, NOT a beat position
+    - `byte5 = 0x01` → RUNNING
+    - `byte5 = 0x00` → STOPPED
+    - This is the protocol's write-to-read pattern (like Mode 0x9A): the PLAY
+      command is literally `[02 00 92 01 7C 3F]` and STOP is `[02 00 92 00 6C 1E]` —
+      the exact records the device dumps as status. State dumps requested
+      DURING playback contain `0x92/01`; treating every `0x92` as STOPPED
+      caused STOPPED→RUNNING flapping on each state request.
+- **Byte 5**: Beat position counter (0-99) for `0x95` records; play flag for `0x92` records
 - **Bytes 6-7 (CRC)**: **DETERMINISTIC CRC-16/GENIBUS checksum** calculated from packet header (see [CRC in Status Packets](#crc-16-in-status-packets))
   - Formula: `CRC-16/GENIBUS([0x02, 0x00, state_byte, byte5])`
   - NOT random timing data - fully predictable based on state and beat position!
@@ -527,8 +543,8 @@ Field   │ Magic │Typ│Res│Sta│Frm│  CRC  │TS│??│
 
 **Observed State Transitions**:
 ```
-STOPPED (0x95) → START pressed → RUNNING (0x92)
-RUNNING (0x92) → STOP pressed  → STOPPED (0x95)
+STOPPED (0x92/00) → START pressed → 0x92/01 + 0x95 beat records flowing
+RUNNING (0x95...) → STOP pressed  → 0x92/00 (first stopped record has beat_pos = 0)
 ```
 
 **Frame Counter Behavior**:
@@ -609,7 +625,7 @@ AA 55 03 00 93 02 05 26 C1 09 05 04 04 6E 00 04 00 00 00 04 ...
 |--------|---------------------|------------------|------------------------------------------|
 | `0x90` | STATE_REQUEST       | Type 0x02 (req)  | State request mode byte                  |
 | `0x91` | BANK_CHANGE         | Type 0x03        | Bank selection changed                   |
-| `0x92` | STOPPED             | Type 0x02        | Pattern is stopped                       |
+| `0x92` | TRANSPORT           | Type 0x02        | Transport record - byte 5 is the play flag (0x00 = stopped, 0x01 = running). Same record as the PLAY/STOP commands (write-to-read). |
 | `0x93` | GENRE_PATTERN       | Type 0x03        | Genre or pattern changed                 |
 | `0x94` | PATTERN_CONFIRM     | Type 0x03        | Pattern change confirmation              |
 | `0x95` | RUNNING             | Type 0x02        | Pattern is playing                       |
@@ -1701,10 +1717,10 @@ Select Bank 1 (index 0), Slot 3 (index 2):
 
 ```
 CRC input: [0x03, 0x00, 0x91, 0x00, 0x02]
-CRC-16/GENIBUS: 0x3E06
+CRC-16 (poly=0x1021, init=0x0000, xor_out=0xFFFF): 0x7E66
 
 Packet (64 bytes):
-AA 55 03 00 91 00 02 3E 06 00 00 00 00 00 00 00
+AA 55 03 00 91 00 02 7E 66 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
@@ -1716,10 +1732,10 @@ Set Rock (genre=3), Pattern 6 (pattern=5):
 
 ```
 CRC input: [0x03, 0x00, 0x93, 0x03, 0x05]
-CRC-16/GENIBUS: 0x5537
+CRC-16 (poly=0x1021, init=0x0000, xor_out=0xFFFF): 0x35B2
 
 Packet (64 bytes):
-AA 55 03 00 93 03 05 55 37 00 00 00 00 00 00 00
+AA 55 03 00 93 03 05 35 B2 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
@@ -1731,10 +1747,10 @@ Set tempo to 140 BPM (0x8C in hex):
 
 ```
 CRC input: [0x03, 0x00, 0x96, 0x8C, 0x00]
-CRC-16/GENIBUS: 0x979A
+CRC-16 (poly=0x1021, init=0x0000, xor_out=0xFFFF): 0x8541
 
 Packet (64 bytes):
-AA 55 03 00 96 8C 00 97 9A 00 00 00 00 00 00 00
+AA 55 03 00 96 8C 00 85 41 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
@@ -1746,7 +1762,7 @@ Persist all changes (fixed packet - no parameters):
 
 ```
 CRC input: [0x01, 0x00, 0x9C]
-CRC-16/GENIBUS: 0xFA8A
+CRC-16 (poly=0x1021, init=0x0000, xor_out=0xFFFF): 0x8AFA
 
 Packet (64 bytes):
 AA 55 01 00 9C 8A FA 00 00 00 00 00 00 00 00 00
@@ -1776,7 +1792,7 @@ After each command, the device sends confirmation packets:
 | Bank/Slot (0x91) | Type 0x03, Mode 0x91 echo |
 | Genre/Pattern (0x93) | Type 0x03, Mode 0x93 + 0x94 (time sig) + 0x97 (bar) |
 | BPM (0x96) | Type 0x03, Mode 0x96 echo |
-| SAVE (0x9C) | Type 0x03, Mode 0x9C confirmation |
+| SAVE (0x9C) | No Type 0x03 confirmation (verified on hardware). Possibly a Type 0x01 Mode 0x9C echo; verify via a fresh Type 0x69 grid dump instead. |
 
 ---
 

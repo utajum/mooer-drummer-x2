@@ -2325,6 +2325,40 @@ button:hover::before {
   transform: none;
 }
 
+/* SAVE button lifecycle feedback (saving -> saved | failed) */
+.btn-save-slot.saving {
+  opacity: 0.7;
+  border-color: var(--neon-cyan);
+  color: var(--neon-cyan);
+  text-shadow: 0 0 5px var(--neon-cyan);
+}
+
+.btn-save-slot.saving svg {
+  filter: drop-shadow(0 0 3px var(--neon-cyan));
+}
+
+.btn-save-slot.saved {
+  border-color: var(--neon-green);
+  color: var(--neon-green);
+  text-shadow: 0 0 5px var(--neon-green);
+  box-shadow: 0 0 15px rgba(0, 255, 136, 0.4);
+}
+
+.btn-save-slot.saved svg {
+  filter: drop-shadow(0 0 3px var(--neon-green));
+}
+
+.btn-save-slot.failed {
+  border-color: var(--neon-red, #ff3860);
+  color: var(--neon-red, #ff3860);
+  text-shadow: 0 0 5px rgba(255, 56, 96, 0.8);
+  box-shadow: 0 0 15px rgba(255, 56, 96, 0.4);
+}
+
+.btn-save-slot.failed svg {
+  filter: drop-shadow(0 0 3px rgba(255, 56, 96, 0.8));
+}
+
 /* Preset Button Base Styles */
 .btn-preset {
   display: flex;

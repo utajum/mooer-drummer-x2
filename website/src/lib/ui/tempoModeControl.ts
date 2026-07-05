@@ -16,6 +16,12 @@ import {
 } from "../../stores/deviceStore";
 import { addOutput } from "./log";
 import { sendStateRequest } from "../device/deviceCommunication";
+import {
+  resetSlotGridBuffer,
+  armSaveVerification,
+  clearSaveVerification,
+  isSaveVerificationPending,
+} from "../protocol/packetHandlers";
 
 // Pre-calculated packets with verified CRC (CRC-16/GENIBUS over [0x02, 0x00, 0x9A, mode])
 const TEMPO_MODE_PACKETS = {
@@ -23,11 +29,39 @@ const TEMPO_MODE_PACKETS = {
   parts: new Uint8Array([0xaa, 0x55, 0x02, 0x00, 0x9a, 0x01, 0xf5, 0x96]),
 } as const;
 
-// Pre-calculated SAVE packet with verified CRC (CRC-16/GENIBUS over [0x01, 0x00, 0x9C])
-// CRC result: 0xFA8A → bytes 0x8A, 0xFA (little-endian)
+// Pre-calculated SAVE packet with verified CRC
+// calculateCRC16([0x01, 0x00, 0x9C]) = 0x8AFA → bytes 0x8A, 0xFA
+// (big-endian [crc_hi, crc_lo], consistent with all Type 0x03 commands)
 const SAVE_PACKET_HEADER = new Uint8Array([
   0xaa, 0x55, 0x01, 0x00, 0x9c, 0x8a, 0xfa,
 ]);
+
+// How long to wait for SAVE confirmation before marking it failed.
+// Confirmation arrives as a Type 0x01 Mode 0x9C echo, OR via grid
+// verification (post-save Type 0x69 dump matching the saved values) -
+// the dump round-trip can take a couple of ~160ms bursts.
+const SAVE_CONFIRM_TIMEOUT_MS = 3000;
+
+// Delay before a second verification pass when the first grid dump does not
+// yet reflect the saved values. Flash writes can lag the first post-save
+// dump - a follow-up state request usually finds the persisted values.
+const SAVE_RETRY_DELAY_MS = 800;
+
+// Module-level save timers so rapid successive saves cancel their
+// predecessors instead of layering stale timers on top of one another.
+let saveConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+let saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearSaveTimers(): void {
+  if (saveConfirmTimer) {
+    clearTimeout(saveConfirmTimer);
+    saveConfirmTimer = null;
+  }
+  if (saveRetryTimer) {
+    clearTimeout(saveRetryTimer);
+    saveRetryTimer = null;
+  }
+}
 
 /**
  * Send a tempo mode change command to the device (Global or Parts)
@@ -72,14 +106,23 @@ export async function sendTempoModeCommand(mode: TempoMode): Promise<void> {
 /**
  * Send a save command to persist current slot settings to device memory
  *
- * CONFIRMED: Save command is Type 0x01, Mode 0x9C with fixed CRC 0xFA8A
+ * CONFIRMED: Save command is Type 0x01, Mode 0x9C with CRC bytes 8A FA
  * Packet: AA 55 01 00 9C 8A FA 00 00... (64 bytes)
  *
  * This command is STATELESS - the same packet is sent every time.
- * It saves ALL pending changes for the currently selected slot.
+ * It saves ALL pending changes for the DEVICE'S currently selected slot.
  *
- * After saving, we request the device state to confirm the save
- * and update our store with the device's actual state (source of truth).
+ * IMPORTANT: During playback after a seamless slot switch (0x93-only path),
+ * the device is still sitting on the OLD slot - the save persists there,
+ * NOT to the slot shown as playing in the UI. We warn but send anyway.
+ *
+ * Save lifecycle (drives SAVE button feedback via saveStatus):
+ *   saving -> saved  (device sends Type 0x03 Mode 0x9C confirmation)
+ *   saving -> failed (no confirmation within timeout, or send error)
+ *
+ * After saving, the slot grid buffer is re-armed and a state request is sent
+ * so the device's fresh Type 0x69 dump repopulates the grid - the UI then
+ * shows exactly what the device actually persisted.
  */
 export async function sendSaveCommand(): Promise<void> {
   const state = getDeviceState();
@@ -88,7 +131,34 @@ export async function sendSaveCommand(): Promise<void> {
     return;
   }
 
+  // Seamless-switch mismatch: device's current slot != UI playing slot.
+  // Per user decision: save anyway, but warn loudly about the real target.
+  if (
+    state.isPlaying &&
+    state.playingBank !== null &&
+    (state.playingBank !== state.currentBank ||
+      state.playingSlot !== state.currentSlot)
+  ) {
+    const devBank = (state.currentBank ?? 0) + 1;
+    const devSlot = (state.currentSlot ?? 0) + 1;
+    const playBank = state.playingBank + 1;
+    const playSlot = (state.playingSlot ?? 0) + 1;
+    addOutput(
+      `WARNING: Saving to Bank ${devBank} Slot ${devSlot} (device's current slot), ` +
+        `NOT the playing Bank ${playBank} Slot ${playSlot}. ` +
+        `Stop playback, select the slot, and save again to persist it.`,
+      "WARN"
+    );
+  }
+
   try {
+    // Cancel any timers from a still-in-flight previous save so its stale
+    // timeout can't fail this new attempt (was: "SAVE not verified" logged
+    // BEFORE "Requesting device state" on rapid saves)
+    clearSaveTimers();
+
+    deviceStore.getState().setSaveStatus("saving");
+
     // Create 64-byte packet with pre-calculated header (includes CRC)
     const packet = new Uint8Array(64);
     packet.set(SAVE_PACKET_HEADER);
@@ -97,19 +167,54 @@ export async function sendSaveCommand(): Promise<void> {
     await state.device.sendReport(0, packet as BufferSource);
 
     addOutput(
-      `Saved current slot settings (Type 0x01 Mode 0x9C)`,
+      `Sent SAVE command (Type 0x01 Mode 0x9C)`,
       "SETTINGS_CHANGE",
       packet
     );
 
+    // Hard deadline: mark failed if neither an echo nor a matching dump
+    // arrives before this fires
+    saveConfirmTimer = setTimeout(() => {
+      saveConfirmTimer = null;
+      if (getDeviceState().saveStatus === "saving") {
+        clearSaveVerification();
+        deviceStore.getState().setSaveStatus("failed");
+      }
+    }, SAVE_CONFIRM_TIMEOUT_MS);
+
     // Wait briefly for device to process the save
     await new Promise((resolve) => setTimeout(resolve, 200));
 
-    // Request device state to confirm save and update store with device's actual state
+    // Re-arm grid parsing so the post-save Type 0x69 dump repopulates the
+    // grid with the device's actual persisted values (source of truth)
+    resetSlotGridBuffer();
+
+    // Snapshot the values this save should persist - the fresh grid dump
+    // is compared against them to confirm the save
+    armSaveVerification();
+
+    // Request device state to confirm save and refresh the grid
     addOutput("Requesting device state to confirm save...", "INFO");
     await sendStateRequest();
+
+    // Flash writes can lag the first dump - schedule a second verification
+    // pass. Retries are consumed inside verifyPendingSave; here we just
+    // trigger another dump when a save is still pending.
+    saveRetryTimer = setTimeout(() => {
+      saveRetryTimer = null;
+      if (
+        getDeviceState().saveStatus === "saving" &&
+        isSaveVerificationPending()
+      ) {
+        resetSlotGridBuffer();
+        void sendStateRequest();
+      }
+    }, SAVE_RETRY_DELAY_MS);
   } catch (err) {
     console.error("Save command error:", err);
+    clearSaveVerification();
+    clearSaveTimers();
+    deviceStore.getState().setSaveStatus("failed");
     addOutput(`Save command failed: ${err}`, "ERROR");
   }
 }

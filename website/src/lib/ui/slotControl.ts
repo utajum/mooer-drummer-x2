@@ -7,6 +7,7 @@ import {
   subscribeDevice,
   isFullyConnected,
   type DeviceStateSnapshot,
+  type SaveStatus,
 } from "../../stores/deviceStore";
 import { GENRES, NUM_PATTERNS } from "../protocol/constants";
 import { sendPatternChange } from "../device/deviceCommunication";
@@ -110,8 +111,70 @@ function handlePatternClick(event: Event): void {
  * Handle save button click
  */
 function handleSaveClick(): void {
+  if (getDeviceState().saveStatus === "saving") {
+    return; // Save already in flight
+  }
   addOutput("Saving current slot settings...", "INFO");
   sendSaveCommand();
+}
+
+// Timer for reverting the save button back to idle after saved/failed feedback
+let saveStatusRevertTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** How long the SAVED/FAILED feedback stays on the button */
+const SAVE_FEEDBACK_MS = 2000;
+
+/**
+ * Update the SAVE button visual state from the save lifecycle
+ */
+function updateSaveButton(status: SaveStatus): void {
+  const saveBtn = document.getElementById("slotSaveBtn") as HTMLButtonElement;
+  if (!saveBtn) return;
+
+  const label = saveBtn.querySelector("span");
+  saveBtn.classList.remove("saving", "saved", "failed");
+
+  switch (status) {
+    case "saving":
+      if (label) label.textContent = "SAVING...";
+      saveBtn.classList.add("saving");
+      saveBtn.disabled = true;
+      break;
+    case "saved":
+      if (label) label.textContent = "SAVED";
+      saveBtn.classList.add("saved");
+      saveBtn.disabled = false;
+      break;
+    case "failed":
+      if (label) label.textContent = "FAILED";
+      saveBtn.classList.add("failed");
+      saveBtn.disabled = false;
+      break;
+    default:
+      if (label) label.textContent = "SAVE";
+      saveBtn.disabled = !isFullyConnected();
+      break;
+  }
+}
+
+/**
+ * Handle save status change - update button, schedule revert to idle
+ */
+function handleSaveStatusChange(status: SaveStatus): void {
+  updateSaveButton(status);
+
+  if (saveStatusRevertTimer) {
+    clearTimeout(saveStatusRevertTimer);
+    saveStatusRevertTimer = null;
+  }
+
+  // Show saved/failed feedback briefly, then revert to idle
+  if (status === "saved" || status === "failed") {
+    saveStatusRevertTimer = setTimeout(() => {
+      saveStatusRevertTimer = null;
+      deviceStore.getState().setSaveStatus("idle");
+    }, SAVE_FEEDBACK_MS);
+  }
 }
 
 /**
@@ -258,6 +321,11 @@ export function subscribeSlotControl(): void {
 
     if (slotSelectionChanged) {
       handleSlotSelectionChange(state);
+    }
+
+    // Save lifecycle changed (SAVE button feedback)
+    if (state.saveStatus !== prevState.saveStatus) {
+      handleSaveStatusChange(state.saveStatus);
     }
 
     // Enumeration completed

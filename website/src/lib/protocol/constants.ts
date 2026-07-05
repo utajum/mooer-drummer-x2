@@ -125,6 +125,7 @@ export const ModeCode = {
   TimeSigConfirm: 0x94,
   BpmChange: 0x96,
   BarLengthConfirm: 0x97,
+  SaveConfirm: 0x9c, // Device -> Host confirmation after SAVE (Type 0x01 Mode 0x9C)
 } as const;
 
 export type ModeCode = (typeof ModeCode)[keyof typeof ModeCode];

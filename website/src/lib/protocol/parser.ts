@@ -97,6 +97,16 @@ function parseDeviceInfo(data: Uint8Array): ParsedPacket {
 
 /**
  * Parse Type 0x02: Status packet
+ *
+ * Mode 0x95 = beat-position record (only sent while RUNNING, byte5 = beat)
+ * Mode 0x92 = TRANSPORT record with the play flag in byte5:
+ *   byte5 = 0x01 -> RUNNING, byte5 = 0x00 -> STOPPED
+ *
+ * The 0x92 record uses the protocol's write-to-read pattern (like 0x9A):
+ * the PLAY command is literally [02 00 92 01 7C 3F] and STOP is
+ * [02 00 92 00 6C 1E] - the same record the device dumps as status.
+ * Treating every 0x92 as STOPPED caused STOPPED->RUNNING flapping on every
+ * state request during playback (and MIDI Stop/Start storms downstream).
  */
 function parseStatus(data: Uint8Array): ParsedPacket {
   if (data.length < 9) {
@@ -115,16 +125,21 @@ function parseStatus(data: Uint8Array): ParsedPacket {
 
   // Regular status packet (running/stopped state)
   let state: DeviceState;
+  let beatValue: number;
   if (modeByte === ModeCode.Running) {
+    // Beat-position record: byte5 is the beat counter
     state = "RUNNING";
+    beatValue = byte5;
   } else if (modeByte === ModeCode.Stopped) {
-    state = "STOPPED";
+    // Transport record: byte5 is the play flag, NOT a beat position
+    state = byte5 === 0x01 ? "RUNNING" : "STOPPED";
+    beatValue = 0;
   } else {
     // Unknown mode byte - treat as unknown packet
     return { type: "unknown", packetType: PacketType.Status, raw: data };
   }
 
-  const beatPosition = unsafe.beatPosition(byte5);
+  const beatPosition = unsafe.beatPosition(beatValue);
 
   // Extract bar length (upper 2 bits of byte 8)
   const barCode = (timeSigByte >> 6) & 0x03;

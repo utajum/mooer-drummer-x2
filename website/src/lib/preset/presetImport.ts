@@ -12,14 +12,13 @@
 // 4. Send SAVE command (Mode 0x9C) to persist changes
 // 5. Request state update
 
-import { getDeviceState, isFullyConnected, deviceStore } from "../../stores/deviceStore";
+import { getDeviceState, isFullyConnected } from "../../stores/deviceStore";
 import { NUM_SLOTS } from "../protocol/constants";
 import { addOutput } from "../ui/log";
 import {
   sendBankSlotChange,
   sendPatternChange,
   sendBpmChange,
-  sendStateRequest,
 } from "../device/deviceCommunication";
 import { sendSaveCommand } from "../ui/tempoModeControl";
 import {
@@ -185,16 +184,11 @@ export async function importPresetFile(
     // Save changes if any slots were imported
     if (successCount > 0) {
       addOutput(`Saving changes (${successCount}/${slots.length} slots)...`, "INFO");
+      // sendSaveCommand re-arms the slot grid buffer and requests device
+      // state, so the fresh Type 0x69 dump repopulates the grid with the
+      // device's actual persisted values (no fake enumeration toggling)
       await sendSaveCommand();
       await sleep(SAVE_DELAY_MS);
-      
-      // Request state update to refresh UI
-      await sendStateRequest();
-      
-      // Update enumeration state to trigger grid refresh
-      deviceStore.getState().setEnumerationState("running");
-      await sleep(100);
-      deviceStore.getState().setEnumerationState("complete");
     }
     
     // Report results
@@ -278,12 +272,11 @@ export async function importPresetXml(
       }
     }
     
-    // Save changes
+    // Save changes (sendSaveCommand refreshes the grid from the device)
     if (successCount > 0) {
       addOutput(`Saving changes...`, "INFO");
       await sendSaveCommand();
       await sleep(SAVE_DELAY_MS);
-      await sendStateRequest();
     }
     
     // Report results

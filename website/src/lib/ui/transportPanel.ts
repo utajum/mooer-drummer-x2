@@ -159,16 +159,24 @@ function formatBarLength(barLength: number): string {
  * DERIVED DISPLAY PATTERN: Get the display name for a slot cell.
  * 
  * Two data sources, one derivation:
- * - Playing slot during playback → show LIVE data (currentGenre/currentPattern)
+ * - Playing slot during playback → show the AUDIBLE snapshot
+ *   (playingGenreName/playingPatternNum - what is actually sounding)
  * - All other slots → show SAVED data from slotGrid
  * 
- * This eliminates the bug where slotGrid mutations at currentBank/currentSlot
- * (device's notion) corrupt playingBank/playingSlot (UI's notion) during playback.
+ * The audible snapshot - NOT currentGenre/currentPattern - is used because
+ * during a pending transition the 0x93 echo updates live state to the QUEUED
+ * pattern while the old one keeps sounding until the beat wraps. Using live
+ * state made the playing card flash the next pattern's name.
  */
 function getSlotDisplayName(bank: number, slot: number, state: DeviceStateSnapshot): string {
-  // Playing slot during playback → show LIVE data
-  if (state.isPlaying && bank === state.playingBank && slot === state.playingSlot && state.currentGenre) {
-    return formatPatternName(state.currentGenre, state.currentPattern ?? 0);
+  // Playing slot during playback → show what is audibly sounding
+  if (
+    state.isPlaying &&
+    bank === state.playingBank &&
+    slot === state.playingSlot &&
+    state.playingGenreName
+  ) {
+    return formatPatternName(state.playingGenreName, state.playingPatternNum ?? 0);
   }
   // All other slots → show SAVED data from grid
   const info = state.slotGrid[bank]?.[slot];
@@ -747,12 +755,15 @@ export function subscribeTransportPanel(): void {
     }
 
     // DERIVED DISPLAY PATTERN: Re-render slot names from derived state.
-    // Playing slot shows LIVE data (currentGenre/Pattern), all others show SAVED (slotGrid).
+    // Playing slot shows the AUDIBLE snapshot, all others show SAVED (slotGrid).
 
-    // Genre/pattern changed → re-render the playing slot's name (live data)
+    // Audible pattern changed → re-render the playing slot's name
+    // (snapshot only changes on fresh start, pedal knob change, or wrap -
+    // NOT on 0x93 echoes for queued transitions, so no name flash)
     if (
-      state.currentGenreNum !== prevState.currentGenreNum ||
-      state.currentPattern !== prevState.currentPattern
+      state.playingGenreNum !== prevState.playingGenreNum ||
+      state.playingPatternNum !== prevState.playingPatternNum ||
+      state.playingGenreName !== prevState.playingGenreName
     ) {
       if (state.playingBank !== null && state.playingSlot !== null) {
         renderSlotName(state.playingBank, state.playingSlot, state);

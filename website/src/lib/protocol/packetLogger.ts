@@ -150,6 +150,26 @@ function logBarLengthChange(
 }
 
 /**
+ * Log SAVE command lifecycle transitions
+ * (packetHandlers sets saveStatus - it has no UI imports by design)
+ */
+function logSaveStatus(
+  state: DeviceStateSnapshot,
+  prevState: DeviceStateSnapshot
+): void {
+  if (state.saveStatus === prevState.saveStatus) return;
+
+  if (state.saveStatus === "saved") {
+    addOutput("SAVE confirmed - device reports the saved values", "SUCCESS");
+  } else if (state.saveStatus === "failed") {
+    addOutput(
+      "SAVE could not be verified - device state does not match the saved values (or no response)",
+      "ERROR"
+    );
+  }
+}
+
+/**
  * Log slot grid enumeration completion
  */
 function logEnumerationComplete(
@@ -181,6 +201,7 @@ export function initProtocolLogger(): void {
     logBankSlotChange(state, prevState);
     logTimeSigChange(state, prevState);
     logBarLengthChange(state, prevState);
+    logSaveStatus(state, prevState);
     logEnumerationComplete(state, prevState);
   });
 }

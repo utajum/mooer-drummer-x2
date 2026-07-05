@@ -15,6 +15,7 @@ import {
   requestDeviceList,
   scanForDevices,
   disconnectDevice,
+  initHidHotplug,
 } from "./device/deviceCommunication";
 import {
   initTransportPanel,
@@ -106,6 +107,8 @@ async function initBrowserApis(): Promise<void> {
   // Check WebHID support
   if (navigator.hid) {
     addOutput('WebHID ready. Click "Connect" to begin.', "INFO");
+    // Handle cable unplug / replug (cleanup + auto-reconnect)
+    initHidHotplug();
   } else {
     addOutput("WebHID not supported in this browser", "ERROR");
     if (connectBtn) connectBtn.disabled = true;

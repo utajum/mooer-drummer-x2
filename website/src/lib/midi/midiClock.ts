@@ -19,19 +19,70 @@ let clockTimer: number | null = null;
 let clockBpm = 0;
 let clockStartTime = 0;
 let totalTicksSent = 0;
+let lastScheduledTickTime = 0;
 
-/**
- * Calculate expected tick count at a given elapsed time
- */
-function expectedTicks(bpm: number, elapsedMs: number): number {
-  // ticks = elapsed * (bpm * ppq) / 60000
-  return Math.floor((elapsedMs * bpm * PPQ) / 60000);
+// How far ahead ticks are scheduled with exact Web MIDI timestamps.
+// Late wakeups (busy main thread, GC, tab switches) up to this long cause
+// ZERO jitter on the wire - the browser's MIDI stack fires pre-scheduled
+// messages at their exact timestamps.
+const CLOCK_LOOKAHEAD_MS = 40;
+
+// =============================================================================
+// CLOCK TICKER (Worker-based with setInterval fallback)
+// =============================================================================
+// Hidden tabs throttle main-thread timers to >=1s, making outgoing MIDI clock
+// stutter in bursts. Dedicated workers are exempt, so the tick source lives
+// in a worker; the Bresenham catch-up (clockTick) stays on the main thread
+// because the Web MIDI API is window-only.
+
+let clockWorker: Worker | null = null;
+let clockWorkerFailed = false;
+
+function ensureClockWorker(): Worker | null {
+  if (clockWorkerFailed) return null;
+  if (clockWorker) return clockWorker;
+  try {
+    clockWorker = new Worker(new URL("./clockWorker.ts", import.meta.url), {
+      type: "module",
+    });
+    clockWorker.onmessage = () => clockTick();
+    return clockWorker;
+  } catch (err) {
+    console.warn(
+      "[MIDI] Clock worker unavailable, falling back to setInterval:",
+      err
+    );
+    clockWorkerFailed = true;
+    return null;
+  }
+}
+
+function startClockTicker(): void {
+  const worker = ensureClockWorker();
+  if (worker) {
+    worker.postMessage("start");
+    return;
+  }
+  // Fallback: main-thread interval (throttled in background tabs)
+  clockTimer = globalThis.setInterval(clockTick, 2) as unknown as number;
+}
+
+function stopClockTicker(): void {
+  clockWorker?.postMessage("stop");
+  if (clockTimer) {
+    clearInterval(clockTimer);
+    clockTimer = null;
+  }
 }
 
 /**
- * Clock tick function - uses time-based Bresenham approach
- * Calculates how many ticks SHOULD have been sent by now,
- * and sends any that are missing
+ * Clock tick function - lookahead scheduling with exact timestamps.
+ *
+ * Every wakeup schedules ALL ticks due within the next CLOCK_LOOKAHEAD_MS,
+ * each with its mathematically exact timestamp (clockStartTime + N * period).
+ * The browser's MIDI stack transmits them at those times, so output timing
+ * is immune to main-thread jitter and drift-free by construction (no
+ * accumulating rounding - every timestamp is derived from the epoch).
  */
 function clockTick(): void {
   const state = getMidiState();
@@ -40,16 +91,18 @@ function clockTick(): void {
     return;
   }
 
-  const now = performance.now();
-  const elapsed = now - clockStartTime;
+  if (clockBpm <= 0) return;
+  const msPerTick = 60000 / (clockBpm * PPQ);
 
-  // Calculate how many ticks should have been sent by now
-  const shouldHaveSent = expectedTicks(clockBpm, elapsed);
+  // Schedule every tick due before the lookahead horizon
+  const horizon = performance.now() + CLOCK_LOOKAHEAD_MS;
+  const shouldHaveScheduled = Math.floor((horizon - clockStartTime) / msPerTick);
 
-  // Send any missing ticks (Bresenham catch-up)
-  while (totalTicksSent < shouldHaveSent) {
-    sendMIDIClock();
+  while (totalTicksSent < shouldHaveScheduled) {
     totalTicksSent++;
+    const tickTime = clockStartTime + totalTicksSent * msPerTick;
+    sendMIDIClock(tickTime);
+    lastScheduledTickTime = tickTime;
   }
 }
 
@@ -65,11 +118,8 @@ export function startMIDIClock(bpm: number): void {
     return;
   }
 
-  // Stop any existing clock
-  if (clockTimer) {
-    clearInterval(clockTimer);
-    clockTimer = null;
-  }
+  // Stop any existing ticker
+  stopClockTicker();
 
   clockBpm = bpm;
   midiStore.getState().setCurrentMidiBpm(bpm);
@@ -79,18 +129,13 @@ export function startMIDIClock(bpm: number): void {
   // Initialize timing
   clockStartTime = performance.now();
   totalTicksSent = 0;
+  lastScheduledTickTime = 0;
 
-  // Use 2ms interval to ensure we catch up frequently
-  // At 260 BPM max, we need ~104 ticks/sec (~9.6ms per tick)
-  const timerInterval = 2;
+  // Start the ticker (2ms wakeups; each wakeup schedules ticks up to
+  // CLOCK_LOOKAHEAD_MS ahead with exact timestamps)
+  startClockTicker();
 
-  // Start the timer
-  clockTimer = globalThis.setInterval(
-    clockTick,
-    timerInterval
-  ) as unknown as number;
-
-  // Send first tick immediately
+  // Schedule the first lookahead window immediately
   clockTick();
 
   updateMIDIStatusUI();
@@ -107,13 +152,11 @@ export function startMIDIClock(bpm: number): void {
  * Stop the MIDI clock
  */
 export function stopMIDIClock(): void {
-  if (clockTimer) {
-    clearInterval(clockTimer);
-    clockTimer = null;
-  }
+  stopClockTicker();
 
   clockBpm = 0;
   totalTicksSent = 0;
+  lastScheduledTickTime = 0;
   midiStore.getState().setClockRunning(false);
   midiStore.getState().setSyncing(false);
 
@@ -132,12 +175,14 @@ export function updateMIDIClockTempo(bpm: number): void {
     return;
   }
 
-  // Update BPM and reset timing for smooth transition
+  // Update BPM and rebase timing at the new rate.
+  // Rebase AFTER the last already-scheduled tick - ticks in the lookahead
+  // window were timestamped at the old tempo and cannot be unsent; starting
+  // the new epoch there avoids overlapping/double ticks.
   clockBpm = bpm;
   midiStore.getState().setCurrentMidiBpm(bpm);
 
-  // Reset timing but preserve tick count continuity
-  clockStartTime = performance.now();
+  clockStartTime = Math.max(performance.now(), lastScheduledTickTime);
   totalTicksSent = 0;
 
   updateMIDIBpmDisplay();

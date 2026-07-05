@@ -5,6 +5,7 @@ import { deviceStore, getDeviceState } from "../../stores/deviceStore";
 import { getMidiState } from "../../stores/midiStore";
 import { isMidiInputControlling } from "../midi/midiInput";
 import {
+  DRUMMER_X2,
   MIN_BPM,
   MAX_BPM,
   type Result,
@@ -39,6 +40,19 @@ import { syncDrummerToMidiOut } from "../midi/midiClock";
 // Module-level debounce timers
 // =============================================================================
 let stateRequestTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Debounced state request - rapid command bursts (slot clicks, tempo-knob
+ * drags) coalesce into a single state dump instead of flooding the device
+ * with one request per command.
+ */
+function scheduleStateRequest(delayMs: number): void {
+  if (stateRequestTimer) clearTimeout(stateRequestTimer);
+  stateRequestTimer = setTimeout(async () => {
+    stateRequestTimer = null;
+    await sendStateRequest();
+  }, delayMs);
+}
 
 // =============================================================================
 // RESULT-BASED API (Recommended)
@@ -311,9 +325,73 @@ export async function disconnectDevice(): Promise<void> {
 
     updateStatus("not connected");
     clearDeviceInfo();
+
+    // Stop MIDI clock if it was syncing (store reset above cleared RUNNING state)
+    syncDrummerToMidiOut();
   } catch (error) {
     logError(error, "Disconnect error");
   }
+}
+
+// =============================================================================
+// USB HOT-PLUG HANDLING
+// =============================================================================
+
+let hotplugInitialized = false;
+
+/**
+ * Cleanup after the device disappeared without a user-initiated disconnect
+ * (cable unplugged, device powered off). The HIDDevice is already gone -
+ * do NOT call close() on it.
+ */
+function handleUnexpectedDisconnect(device: HIDDevice): void {
+  addOutput("Device unplugged", "WARN");
+
+  device.removeEventListener("inputreport", handleInputReport);
+
+  deviceStore.getState().setEnumerationState("idle");
+  resetSlotGridBuffer();
+
+  deviceStore.getState().setDevice(null);
+  setConnectionButtonStates(false);
+
+  updateStatus("not connected");
+  clearDeviceInfo();
+
+  // Stop MIDI clock if it was syncing (store reset above cleared RUNNING state)
+  syncDrummerToMidiOut();
+}
+
+/**
+ * Register navigator.hid connect/disconnect listeners:
+ * - disconnect: clean up UI/state when OUR device is unplugged
+ * - connect: auto-reconnect when a previously-permitted DRUMMER X2 is
+ *   plugged back in and nothing else is connected
+ *
+ * Call once during app init (after WebHID support check).
+ */
+export function initHidHotplug(): void {
+  if (hotplugInitialized || !navigator.hid) return;
+  hotplugInitialized = true;
+
+  navigator.hid.addEventListener("disconnect", (event: HIDConnectionEvent) => {
+    const state = getDeviceState();
+    if (state.device && event.device === state.device) {
+      handleUnexpectedDisconnect(event.device);
+    }
+  });
+
+  navigator.hid.addEventListener("connect", (event: HIDConnectionEvent) => {
+    const state = getDeviceState();
+    if (
+      !state.device &&
+      event.device.vendorId === DRUMMER_X2.vendorId &&
+      event.device.productId === DRUMMER_X2.productId
+    ) {
+      addOutput("DRUMMER X2 plugged in - auto-connecting...", "INFO");
+      void connectToDevice(event.device);
+    }
+  });
 }
 
 /**
@@ -383,11 +461,7 @@ export async function sendBankSlotChange(
     );
 
     // Debounce state request — rapid slot clicks coalesce into one state dump
-    if (stateRequestTimer) clearTimeout(stateRequestTimer);
-    stateRequestTimer = setTimeout(async () => {
-      stateRequestTimer = null;
-      await sendStateRequest();
-    }, 150);
+    scheduleStateRequest(150);
   } else {
     logError(result.error, "Send error");
   }
@@ -455,9 +529,10 @@ export async function sendBpmChange(
   const result = await sendPacket(deviceResult.value, packet);
 
   if (result.ok && !skipStateRequest) {
-    // Wait for device to process, then request state update
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    await sendStateRequest();
+    // Debounced state request — a tempo-knob drag fires dozens of BPM
+    // commands; only the last one needs a state read-back. (An immediate
+    // request per command flooded the device with dump bursts.)
+    scheduleStateRequest(250);
   } else if (!result.ok) {
     console.error("BPM send error:", result.error);
   }
